@@ -1,0 +1,3 @@
+[alias]
+build-release = "zigbuild --release --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl"
+notices = "about generate about.hbs -o THIRD-PARTY-NOTICES.html"

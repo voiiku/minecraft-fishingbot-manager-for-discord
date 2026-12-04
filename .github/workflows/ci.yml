@@ -1,0 +1,175 @@
+name: CI
+run-name: ${{ github.event_name == 'push' && format('Release {0}', github.ref_name) || github.event.pull_request.title }}
+
+# Pull requests are checked only. A v* tag is checked, built and published in the same job.
+on:
+  pull_request:
+    branches:
+      - '**'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+# Cancel outdated pull request runs; never cancel a release.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    # Releases target 64-bit Linux on x86_64 and aarch64.
+    name: ${{ github.event_name == 'push' && 'Check, build, and release' || 'Check' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate release versions and prepare deployment script
+        id: version
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          version="${RELEASE_TAG#v}"
+          package_version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)"
+
+          if [[ -z "$version" || "$version" != "$package_version" ]]; then
+            echo "Tag version '$version' does not match Cargo.toml version '$package_version'." >&2
+            exit 1
+          fi
+
+          if [[ "$(grep -c '^MANAGER_VERSION=' deploy.sh || true)" != 1 ]]; then
+            echo "deploy.sh must contain exactly one MANAGER_VERSION assignment." >&2
+            exit 1
+          fi
+          deploy_version="$(sed -n 's/^MANAGER_VERSION="\([^"]*\)"$/\1/p' deploy.sh)"
+          if [[ "$deploy_version" != "$package_version" ]]; then
+            echo "Deployment script version '$deploy_version' does not match Cargo.toml version '$package_version'." >&2
+            exit 1
+          fi
+          bash -n deploy.sh
+          mkdir -p release-assets
+          install -m 0755 deploy.sh "release-assets/deploy-${version}.sh"
+
+          if [[ "$version" == *preview* ]]; then
+            prerelease=true
+            make_latest=false
+          else
+            prerelease=false
+            make_latest=true
+          fi
+          printf 'version=%s\nprerelease=%s\nmake_latest=%s\n' \
+            "$version" "$prerelease" "$make_latest" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain and musl targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+          components: rustfmt, clippy
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run tests
+        run: cargo test --all-targets --locked
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # Compare dependency notices while ignoring formatting differences.
+      - name: Check third-party notices
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          normalize() { tr -s '[:space:]' ' ' < "$1" | sed -e 's/ *$//'; }
+
+          cargo about generate about.hbs -o "$RUNNER_TEMP/THIRD-PARTY-NOTICES.html"
+
+          if ! diff <(normalize THIRD-PARTY-NOTICES.html) <(normalize "$RUNNER_TEMP/THIRD-PARTY-NOTICES.html"); then
+            echo "::error::THIRD-PARTY-NOTICES.html is inconsistent with the current Cargo.lock" >&2
+            exit 1
+          fi
+
+          echo "THIRD-PARTY-NOTICES.html is consistent with the current Cargo.lock."
+
+      # init keeps the existing about.toml and about.hbs and only creates missing files.
+      - name: Regenerate third-party notices
+        if: github.event_name == 'push'
+        run: |
+          cargo about init
+          cargo notices
+
+      # Zig provides the musl C toolchains used by ring for both targets.
+      - name: Install Zig
+        if: github.event_name == 'push'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Install cargo-zigbuild
+        if: github.event_name == 'push'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.24.1
+
+      - name: Build release binaries
+        if: github.event_name == 'push'
+        run: cargo build-release
+
+      # Copy the executables to the release assets with their release names.
+      - name: Rename release binaries
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          binary_name="minecraft-fishingbot-manager-for-discord"
+          for arch in x86_64 aarch64; do
+            install -m 0755 \
+              "target/${arch}-unknown-linux-musl/release/$binary_name" \
+              "release-assets/${binary_name}-${VERSION}-linux-${arch}-musl"
+          done
+
+      # Publish the executables, installer and third-party notices.
+      - name: Publish GitHub Release assets
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          # Prepended to the generated release notes.
+          body: |
+            ## Install
+
+            Run on a Linux server as a regular user with sudo:
+
+            ```bash
+            sudo bash -c "$(curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/deploy-${{ steps.version.outputs.version }}.sh)"
+            ```
+          generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          make_latest: ${{ steps.version.outputs.make_latest }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/minecraft-fishingbot-manager-for-discord-${{ steps.version.outputs.version }}-linux-x86_64-musl
+            release-assets/minecraft-fishingbot-manager-for-discord-${{ steps.version.outputs.version }}-linux-aarch64-musl
+            release-assets/deploy-${{ steps.version.outputs.version }}.sh
+            THIRD-PARTY-NOTICES.html
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
