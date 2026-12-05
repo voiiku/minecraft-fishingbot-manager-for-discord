@@ -33,6 +33,17 @@ warn() {
     printf 'Warning: %s\n' "$*" >&2
 }
 
+run_privileged() {
+    if (( EUID == 0 )); then
+        "$@"
+    elif command -v sudo >/dev/null; then
+        sudo "$@"
+    else
+        warn "sudo is required to run: $1"
+        return 1
+    fi
+}
+
 # Asks a yes/no question; empty input means yes.
 confirm() {
     local answer
@@ -113,7 +124,9 @@ check_system() {
 
 # Sets directory to the absolute installation path and creates it after confirmation.
 choose_directory() {
-    local input
+    local input name component path=""
+    local -a components
+    local existing=false
     printf 'Installation directory: '
     IFS= read -r input || fail "Could not read the installation directory."
     [[ -n "$input" ]] || fail "The installation directory cannot be empty."
@@ -124,16 +137,36 @@ choose_directory() {
     valid_path "$directory" ||
         fail "Invalid installation path: $directory. Use only ASCII letters, digits, '.', '_', '-' and '/'."
     [[ "$directory" != / ]] || fail "Choose a dedicated installation directory, not /."
-    printf 'Full path: %s\n\n' "$directory"
+    printf 'Deploy path: %s\n\n' "$directory"
 
-    printf 'These files in the directory will be replaced:\n'
-    printf '  %s\n' "$MANAGER_NAME" "$FISHINGBOT_JAR_NAME" "$MANAGER_CONFIG_NAME" \
-        "$FISHINGBOT_CONFIG_NAME (regenerated when the manager starts)"
-    printf 'The directory and its bots/ and logs/ data will be owned by %s.\n' "$owner"
-    printf 'Stop the manager and its FishingBot sessions first.\n'
-    confirm 'Continue?' || exit 0
+    IFS=/ read -r -a components <<< "${directory#/}"
+    for component in "${components[@]}"; do
+        path+="/$component"
+        [[ -d "$path" ]] || break
+        [[ -x "$path" ]] || fail "Cannot inspect $directory; check access to $path or run this script with sudo."
+    done
+    check_destinations
+    for name in "$MANAGER_NAME" "$FISHINGBOT_JAR_NAME" "$MANAGER_CONFIG_NAME"; do
+        if [[ -f "$directory/$name" ]]; then
+            printf 'Will replace: %s\n' "$name"
+            existing=true
+        fi
+    done
+    if [[ -f "$directory/$FISHINGBOT_CONFIG_NAME" ]]; then
+        printf 'Will remove: %s (regenerated when the manager starts)\n' "$FISHINGBOT_CONFIG_NAME"
+        existing=true
+    fi
+    [[ "$existing" == true ]] || printf 'No existing managed files will be replaced or removed.\n'
+    printf 'Ownership and permissions of the directory and all its contents will be adjusted for %s; symlink targets are not changed.\n' "$owner"
+    printf 'Stop the manager and FishingBot sessions and back up your settings before continuing.\n'
+    confirm 'Continue with installation?' || exit 0
 
-    mkdir -p -- "$directory"
+    if ! mkdir -p -- "$directory"; then
+        (( EUID != 0 )) || fail "Could not create installation directory: $directory"
+        printf 'Could not create the installation directory; retrying with elevated permissions.\n' >&2
+        run_privileged mkdir -p -- "$directory" ||
+            fail "Could not create installation directory: $directory"
+    fi
 }
 
 check_java() {
@@ -149,11 +182,14 @@ check_java() {
         version=${BASH_REMATCH[4]}
         # Java 8 and older report 1.x.
         [[ "$version" != 1 ]] || version=${BASH_REMATCH[6]:-1}
-        version_at_least "$version" "$MIN_JAVA_VERSION" ||
-            warn "Java $version is below $MIN_JAVA_VERSION; $hint."
+        if version_at_least "$version" "$MIN_JAVA_VERSION"; then
+            return 0
+        fi
+        warn "Java $version is below $MIN_JAVA_VERSION; $hint."
     else
         warn "Could not determine the Java version; $hint."
     fi
+    return 1
 }
 
 check_screen() {
@@ -167,11 +203,66 @@ check_screen() {
         warn "'screen --version' failed; $hint."
     elif [[ "$output" =~ $pattern ]]; then
         version=${BASH_REMATCH[1]}
-        version_at_least "$version" "$MIN_SCREEN_VERSION" ||
-            warn "GNU screen $version is below $MIN_SCREEN_VERSION; $hint."
+        if version_at_least "$version" "$MIN_SCREEN_VERSION"; then
+            return 0
+        fi
+        warn "GNU screen $version is below $MIN_SCREEN_VERSION; $hint."
     else
         warn "Could not determine the GNU screen version; $hint."
     fi
+    return 1
+}
+
+install_runtime_dependencies() {
+    local java_needed=false screen_needed=false package_manager
+    local -a packages=()
+    printf 'Checking Java and GNU screen requirements...\n'
+    check_java || java_needed=true
+    check_screen || screen_needed=true
+
+    if [[ "$java_needed" == true ]] && confirm 'Install or upgrade Java using the system package manager?'; then
+        packages+=(java)
+    fi
+    if [[ "$screen_needed" == true ]] && confirm 'Install or upgrade GNU screen using the system package manager?'; then
+        packages+=(screen)
+    fi
+    ((${#packages[@]})) || return 0
+
+    if command -v apt-get >/dev/null; then
+        package_manager=apt-get
+    elif command -v dnf >/dev/null; then
+        package_manager=dnf
+    else
+        warn "Neither apt-get nor dnf is available; install the selected dependencies manually."
+        return 0
+    fi
+    if [[ "$package_manager" == apt-get ]]; then
+        run_privileged apt-get update || warn "apt-get update failed; trying the existing package index."
+    fi
+
+    local dependency package
+    for dependency in "${packages[@]}"; do
+        case "$package_manager:$dependency" in
+            apt-get:java) package="openjdk-${MIN_JAVA_VERSION}-jre-headless" ;;
+            dnf:java) package="java-${MIN_JAVA_VERSION}-openjdk-headless" ;;
+            *:screen) package=screen ;;
+        esac
+        printf 'Installing %s with %s...\n' "$package" "$package_manager"
+        run_privileged "$package_manager" install -y "$package" ||
+            warn "Installation of $package failed; install it manually."
+    done
+    hash -r
+    local check label
+    for dependency in "${packages[@]}"; do
+        if [[ "$dependency" == java ]]; then
+            check=check_java
+            label=Java
+        else
+            check=check_screen
+            label="GNU screen"
+        fi
+        "$check" || warn "$label still does not meet the minimum requirement after installation."
+    done
 }
 
 # Sets fishingbot_version without the leading v.
@@ -197,12 +288,12 @@ download_files() {
     local template="https://raw.githubusercontent.com/$MANAGER_REPO/v$MANAGER_VERSION/src/runtime/config/manager.example.toml"
     local jar="https://github.com/$FISHINGBOT_REPO/releases/download/v$fishingbot_version/FishingBot-$fishingbot_version.jar"
 
-    printf '\nDownloading manager %s (%s) and FishingBot v%s...\n' \
-        "$MANAGER_VERSION" "$arch" "$fishingbot_version"
+    printf '\nDownloading manager %s (%s)...\n' "$MANAGER_VERSION" "$arch"
     curl -fsSL "$release/$MANAGER_NAME-$MANAGER_VERSION-linux-$arch-musl" -o "$tmp_dir/manager"
     curl -fsSL "$template" -o "$tmp_dir/manager.toml"
+    printf 'Downloading FishingBot v%s...\n' "$fishingbot_version"
     curl -fsSL "$jar" -o "$tmp_dir/FishingBot.jar" ||
-        fail "Could not download FishingBot-$fishingbot_version.jar from release v$fishingbot_version. Check the version and release asset name, or install the JAR manually."
+        fail "Could not download FishingBot-$fishingbot_version.jar from release v$fishingbot_version. Check the version and release asset name before retrying."
 }
 
 # Fills base_dir and jar in the downloaded configuration template.
@@ -240,46 +331,82 @@ check_destinations() {
     done
 }
 
-# Gives the owner access to the directory and its data without following symlinks.
-# Arguments, such as sudo, prefix each command.
+# Gives the owner access without following symlinks.
 repair_permissions() {
-    local name
+    "$@" chown -R -h -P "$owner_uid:$owner_gid" -- "$directory" || return
+    "$@" chmod -R u+rwX,go-w -- "$directory" || return
+}
+
+prepare_directory_permissions() {
     "$@" chown --no-dereference "$owner_uid:$owner_gid" -- "$directory" || return
     "$@" chmod u+rwx,go-w -- "$directory" || return
-    for name in bots logs; do
-        [[ -d "$directory/$name" ]] || continue
-        "$@" chown -R -h -P "$owner_uid:$owner_gid" -- "$directory/$name" || return
-        "$@" chmod -R u+rwX,go-w -- "$directory/$name" || return
-    done
 }
 
 fix_ownership() {
-    repair_permissions && return
+    local operation=$1
+    "$operation" && return
+    (( EUID != 0 )) || return 1
     printf 'Permission repair failed as the current user; retrying with sudo.\n' >&2
-    command -v sudo >/dev/null || fail "sudo is required to repair existing ownership and permissions."
-    repair_permissions sudo || fail "Could not repair installation permissions."
+    "$operation" run_privileged || return 1
+}
+
+report_install_failure() {
+    printf 'Error: %s failed; installation may be incomplete.\n' "$1" >&2
+    if ((${#install_changes[@]})); then
+        printf 'Completed changes:\n' >&2
+        printf '  %s\n' "${install_changes[@]}" >&2
+    else
+        printf 'No managed files were successfully replaced or removed.\n' >&2
+    fi
+    printf 'The failed operation may also have changed its target; inspect the installation before retrying.\n' >&2
+    exit 1
 }
 
 # Stages the files beside their destinations, then moves them into place.
 install_files() {
     local install_as=(install -o "$owner_uid" -g "$owner_gid")
-    stage_dir=$(mktemp -d -- "$directory/.manager-deploy.XXXXXXXX")
-    "${install_as[@]}" -m 755 "$tmp_dir/manager" "$stage_dir/manager"
-    "${install_as[@]}" -m 600 "$tmp_dir/manager.toml" "$stage_dir/manager.toml"
-    "${install_as[@]}" -m 755 "$tmp_dir/FishingBot.jar" "$stage_dir/FishingBot.jar"
+    stage_dir=$(mktemp -d -- "$directory/.manager-deploy.XXXXXXXX") ||
+        report_install_failure "Creating the staging directory"
+    "${install_as[@]}" -m 755 "$tmp_dir/manager" "$stage_dir/manager" ||
+        report_install_failure "Staging $MANAGER_NAME"
+    "${install_as[@]}" -m 600 "$tmp_dir/manager.toml" "$stage_dir/manager.toml" ||
+        report_install_failure "Staging $MANAGER_CONFIG_NAME"
+    "${install_as[@]}" -m 755 "$tmp_dir/FishingBot.jar" "$stage_dir/FishingBot.jar" ||
+        report_install_failure "Staging $FISHINGBOT_JAR_NAME"
 
-    mv -fT -- "$stage_dir/manager" "$directory/$MANAGER_NAME"
-    mv -fT -- "$stage_dir/manager.toml" "$directory/$MANAGER_CONFIG_NAME"
-    mv -fT -- "$stage_dir/FishingBot.jar" "$directory/$FISHINGBOT_JAR_NAME"
-    rm -f -- "$directory/$FISHINGBOT_CONFIG_NAME"
-
-    printf 'Installed to %s.\n\n' "$directory"
+    mv -fT -- "$stage_dir/manager" "$directory/$MANAGER_NAME" ||
+        report_install_failure "Replacing $MANAGER_NAME"
+    install_changes+=("Replaced $MANAGER_NAME")
+    mv -fT -- "$stage_dir/manager.toml" "$directory/$MANAGER_CONFIG_NAME" ||
+        report_install_failure "Replacing $MANAGER_CONFIG_NAME"
+    install_changes+=("Replaced $MANAGER_CONFIG_NAME")
+    printf 'Manager %s installed in %s.\n' "$MANAGER_VERSION" "$directory"
+    mv -fT -- "$stage_dir/FishingBot.jar" "$directory/$FISHINGBOT_JAR_NAME" ||
+        report_install_failure "Replacing $FISHINGBOT_JAR_NAME"
+    install_changes+=("Replaced $FISHINGBOT_JAR_NAME")
+    printf 'FishingBot v%s installed in %s.\n' "$fishingbot_version" "$directory"
+    rm -f -- "$directory/$FISHINGBOT_CONFIG_NAME" ||
+        report_install_failure "Removing $FISHINGBOT_CONFIG_NAME"
+    install_changes+=("Removed $FISHINGBOT_CONFIG_NAME if present")
 }
 
 # Creates or replaces the systemd unit and optionally enables it, without starting it.
 install_service() {
     local service_file="/etc/systemd/system/$SERVICE_NAME"
     local replacing=false
+    local state
+    if command -v systemctl >/dev/null; then
+        state=$(LC_ALL=C systemctl is-enabled "$SERVICE_NAME" 2>&1) || :
+        case "$state" in
+            enabled | enabled-runtime)
+                printf 'This service is already enabled; declining replacement or enablement will not disable it.\n'
+                ;;
+            disabled | masked | masked-runtime | not-found) ;;
+            *) warn "Could not determine whether the service is enabled: ${state:-no response from systemctl}" ;;
+        esac
+    else
+        warn "Could not determine whether the service is enabled: systemctl is unavailable."
+    fi
     if [[ -e "$service_file" || -L "$service_file" ]]; then
         replacing=true
         confirm "Replace the existing systemd service $SERVICE_NAME?" || return 0
@@ -287,7 +414,6 @@ install_service() {
         confirm "Create the systemd service $SERVICE_NAME?" || return 0
     fi
     command -v systemctl >/dev/null || fail "systemctl is required to create a service."
-    command -v sudo >/dev/null || fail "sudo is required to create a system service."
 
     cat > "$tmp_dir/service" <<EOF
 [Unit]
@@ -297,6 +423,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=$owner
 WorkingDirectory=$directory
 ExecStart=$directory/$MANAGER_NAME
 Restart=on-failure
@@ -309,17 +436,18 @@ TimeoutStopSec=60
 WantedBy=multi-user.target
 EOF
     # install replaces an existing file or symlink instead of writing through it.
-    sudo install -m 644 "$tmp_dir/service" "$service_file"
-    sudo systemctl daemon-reload
+    run_privileged install -m 644 "$tmp_dir/service" "$service_file" ||
+        fail "Could not install systemd service: $service_file"
+    run_privileged systemctl daemon-reload || fail "Could not reload systemd."
 
     if [[ "$replacing" == true ]]; then
         printf 'Service replaced: %s.\n' "$service_file"
     else
         printf 'Service created: %s.\n' "$service_file"
     fi
-    if confirm 'Enable this service at boot (without starting it now)?'; then
-        sudo systemctl enable "$SERVICE_NAME"
-        printf 'Service enabled at boot; it has not been started by this script.\n'
+    if confirm 'Enable this service at boot?'; then
+        run_privileged systemctl enable "$SERVICE_NAME" || fail "Could not enable systemd service: $SERVICE_NAME"
+        printf 'Service enabled at boot.\n'
     fi
 }
 
@@ -333,11 +461,11 @@ cleanup() {
 # ---------------------------------------------------------------------------
 
 main() {
+    local -a install_changes=()
     printf 'Minecraft FishingBot Manager for Discord %s installer\n\n' "$MANAGER_VERSION"
     check_system
+    install_runtime_dependencies
     choose_directory
-    check_java
-    check_screen
     choose_fishingbot_version
 
     tmp_dir=$(mktemp -d)
@@ -347,10 +475,15 @@ main() {
     download_files
     configure_manager
     check_destinations
-    fix_ownership
+    fix_ownership prepare_directory_permissions || fail "Could not repair installation permissions."
+    [[ -w "$directory" && -x "$directory" ]] ||
+        fail "Cannot access or write to the installation directory; check its parent directory permissions: $directory"
+    printf 'Installing files and updating ownership and permissions...\n'
     install_files
+    fix_ownership repair_permissions || report_install_failure "Repairing installation permissions"
+    printf '\n'
     install_service
-    printf '\nDeployment complete. Edit %s before starting or restarting the manager or rebooting.\n' \
+    printf '\nDeployment complete. Edit %s before starting the manager or rebooting.\n' \
         "$directory/$MANAGER_CONFIG_NAME"
 }
 

@@ -11,6 +11,7 @@ use std::process::{Command, Output, Stdio};
 const MANAGER_NAME: &str = "minecraft-fishingbot-manager-for-discord";
 const DEPLOY_SCRIPT: &str = include_str!("../deploy.sh");
 const RELEASE_WORKFLOW: &str = include_str!("../.github/workflows/ci.yml");
+const TUTORIAL: &str = include_str!("../docs/tutorial.md");
 
 const MOCK_CURL: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
@@ -61,8 +62,38 @@ case "${1:-}" in
         ;;
     chown) shift; TEST_ELEVATED=1 exec chown "$@" ;;
     chmod) shift; TEST_ELEVATED=1 exec chmod "$@" ;;
+    mkdir) shift; TEST_ELEVATED=1 exec mkdir "$@" ;;
+    apt-get | dnf) exec "$@" ;;
     *) printf 'unexpected sudo command\n' >&2; exit 1 ;;
 esac
+"#;
+
+const MOCK_SYSTEMCTL: &str = r#"#!/usr/bin/env bash
+[[ "$#" == 2 && "$1" == is-enabled && "$2" == minecraft-fishingbot-manager-for-discord.service ]] || exit 1
+case "${TEST_SERVICE_STATE:-disabled}" in
+    enabled | enabled-runtime) printf '%s\n' "$TEST_SERVICE_STATE"; exit 0 ;;
+    error) printf 'simulated systemctl failure\n' >&2; exit 1 ;;
+    *) printf '%s\n' "${TEST_SERVICE_STATE:-disabled}"; exit 1 ;;
+esac
+"#;
+
+const MOCK_PACKAGE_MANAGER: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+printf '%s %s\n' "${0##*/}" "$*" >> "$TEST_PACKAGE_LOG"
+if [[ "${TEST_PACKAGE_FAILURE:-}" == "${1:-}" ]]; then
+    printf 'simulated package failure\n' >&2
+    exit 1
+fi
+if [[ "${1:-}" == install && "${TEST_PACKAGE_INSTALLS:-}" == 1 ]]; then
+    case "$3" in
+        openjdk-*-jre-headless | java-*-openjdk-headless)
+            printf '#!/bin/bash\nprintf '\''openjdk version "25.0.1"\\n'\'' >&2\n' > "$TEST_BIN/java"
+            chmod +x "$TEST_BIN/java" ;;
+        screen)
+            printf '#!/bin/bash\nprintf '\''Screen version 5.0.0 (GNU)\\n'\''\n' > "$TEST_BIN/screen"
+            chmod +x "$TEST_BIN/screen" ;;
+    esac
+fi
 "#;
 
 const MOCK_FAILING_CHOWN: &str = r#"#!/usr/bin/env bash
@@ -71,6 +102,30 @@ if [[ "${TEST_ELEVATED:-}" == 1 && "${TEST_FAIL_REPAIR:-}" != 1 ]]; then
 fi
 printf 'simulated ownership failure\n' >&2
 exit 1
+"#;
+
+const MOCK_MKDIR: &str = r#"#!/usr/bin/env bash
+if [[ "${TEST_ELEVATED:-}" != 1 || "${TEST_FAIL_MKDIR:-}" == 1 ]]; then
+    printf 'simulated directory creation failure\n' >&2
+    exit 1
+fi
+exec "$TEST_REAL_MKDIR" "$@"
+"#;
+
+const MOCK_FILE_OPERATION: &str = r#"#!/usr/bin/env bash
+if [[ "${*: -1}" == "${TEST_FAIL_TARGET:-}" ]]; then
+    printf 'simulated file operation failure\n' >&2
+    exit 1
+fi
+exec "$TEST_REAL_OPERATION" "$@"
+"#;
+
+const MOCK_RECURSIVE_CHOWN_FAILURE: &str = r#"#!/usr/bin/env bash
+if [[ "${1:-}" == -R ]]; then
+    printf 'simulated recursive ownership failure\n' >&2
+    exit 1
+fi
+exec "$TEST_REAL_CHOWN" "$@"
 "#;
 
 const MOCK_UNAME: &str = r#"#!/usr/bin/env bash
@@ -164,7 +219,7 @@ impl Deployment {
         write_executable(&bin.join("uname"), MOCK_UNAME);
         write_executable(&bin.join("curl"), MOCK_CURL);
         write_executable(&bin.join("sudo"), MOCK_SUDO);
-        write_executable(&bin.join("systemctl"), "#!/bin/sh\nexit 1\n");
+        write_executable(&bin.join("systemctl"), MOCK_SYSTEMCTL);
         write_executable(
             &bin.join("java"),
             "#!/bin/bash\n[[ \"$*\" == -version ]] || exit 1\nprintf 'openjdk version \"25.0.1\"\\n' >&2\n",
@@ -223,6 +278,8 @@ impl Deployment {
             .env("TEST_REQUESTS", self.root.0.join("requests"))
             .env("TEST_SUDO_LOG", self.root.0.join("sudo.log"))
             .env("TEST_UNIT_CAPTURE", self.root.0.join("service"))
+            .env("TEST_BIN", &self.bin)
+            .env("TEST_PACKAGE_LOG", self.root.0.join("packages.log"))
             .env(
                 "TEST_TEMPLATE",
                 Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -233,6 +290,11 @@ impl Deployment {
             .env_remove("TEST_ELEVATED")
             .env_remove("TEST_MACHINE")
             .env_remove("TEST_FAIL_SYSTEMCTL")
+            .env_remove("TEST_SERVICE_STATE")
+            .env_remove("TEST_PACKAGE_FAILURE")
+            .env_remove("TEST_PACKAGE_INSTALLS")
+            .env_remove("TEST_FAIL_MKDIR")
+            .env_remove("TEST_FAIL_TARGET")
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -293,9 +355,28 @@ fn installs_selected_versions_and_replaces_managed_files() {
         let output = deployment.run(selection, "n", "y", &[]);
         assert_success(&output);
         assert!(!String::from_utf8_lossy(&output.stderr).contains("Warning:"));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(&format!("Deploy path: {}", deployment.directory.display())));
+        assert!(stdout.contains("Will remove: fishingbot.json"));
         assert!(
-            String::from_utf8_lossy(&output.stdout)
-                .contains(&format!("Full path: {}", deployment.directory.display()))
+            stdout.find("Checking Java and GNU screen").unwrap()
+                < stdout.find("Installation directory:").unwrap()
+        );
+        let manager_download = stdout.find("Downloading manager ").unwrap();
+        let bot_download = stdout.find("Downloading FishingBot ").unwrap();
+        let manager_install = stdout
+            .find(&format!(
+                "Manager {} installed in",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .unwrap();
+        let bot_install = stdout
+            .find(&format!("FishingBot v{expected_version} installed in"))
+            .unwrap();
+        assert!(
+            manager_download < bot_download
+                && bot_download < manager_install
+                && manager_install < bot_install
         );
         let requests = fs::read_to_string(deployment.root.0.join("requests")).unwrap();
         assert!(
@@ -349,6 +430,58 @@ fn installs_selected_versions_and_replaces_managed_files() {
 }
 
 #[test]
+fn replacement_prompt_only_lists_existing_managed_files() {
+    let deployment = Deployment::new();
+    for (files, expected) in [
+        (vec![], vec![]),
+        (
+            vec!["manager.toml", "fishingbot.json"],
+            vec!["Will replace: manager.toml", "Will remove: fishingbot.json"],
+        ),
+    ] {
+        for name in &files {
+            fs::write(deployment.directory.join(name), "old").unwrap();
+        }
+        let output = deployment.run("", "n", "n", &[]);
+        assert_success(&output);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let changes: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.starts_with("Will replace:") || line.starts_with("Will remove:"))
+            .collect();
+        assert_eq!(changes.len(), expected.len(), "{stdout}");
+        for (line, prefix) in changes.iter().zip(expected) {
+            assert!(line.starts_with(prefix), "{stdout}");
+        }
+        assert_eq!(
+            stdout.contains("No existing managed files will be replaced or removed."),
+            files.is_empty()
+        );
+        assert!(!deployment.root.0.join("requests").exists());
+    }
+}
+
+#[test]
+fn inaccessible_directory_is_not_mistaken_for_an_empty_installation() {
+    let deployment = Deployment::new();
+    deployment.existing_files();
+    fs::set_permissions(&deployment.directory, fs::Permissions::from_mode(0o000)).unwrap();
+    let output = deployment.run("", "n", "y", &[]);
+    fs::set_permissions(&deployment.directory, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Cannot inspect"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout)
+            .contains("No existing managed files will be replaced or removed.")
+    );
+    assert!(!deployment.root.0.join("requests").exists());
+}
+
+#[test]
 fn downloads_the_manager_for_the_detected_architecture() {
     let deployment = Deployment::new();
     for (machine, arch) in [
@@ -398,6 +531,7 @@ fn download_failures_preserve_existing_files() {
         let output = deployment.run("", "n", "y", &[("TEST_FAIL_DOWNLOAD", failure)]);
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("installed in"));
         for name in [
             MANAGER_NAME,
             "manager.toml",
@@ -410,6 +544,163 @@ fn download_failures_preserve_existing_files() {
             );
         }
     }
+}
+
+#[test]
+fn directory_creation_retries_with_sudo_and_reports_failure() {
+    for fail in [false, true] {
+        let deployment = Deployment::new();
+        fs::remove_dir(&deployment.directory).unwrap();
+        let mkdir = deployment.bin.join("mkdir");
+        let real_mkdir = fs::canonicalize(&mkdir).unwrap();
+        fs::remove_file(&mkdir).unwrap();
+        write_executable(&mkdir, MOCK_MKDIR);
+        let output = deployment.run(
+            "",
+            "n",
+            "y",
+            &[
+                ("TEST_REAL_MKDIR", real_mkdir.to_str().unwrap()),
+                ("TEST_FAIL_MKDIR", if fail { "1" } else { "0" }),
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("retrying with elevated permissions"),
+            "{stderr}"
+        );
+        let log = fs::read_to_string(deployment.root.0.join("sudo.log")).unwrap();
+        assert!(log.contains(&format!("mkdir -p -- {}", deployment.directory.display())));
+        if fail {
+            assert!(!output.status.success());
+            assert!(
+                stderr.contains("Could not create installation directory"),
+                "{stderr}"
+            );
+            assert!(!deployment.root.0.join("requests").exists());
+        } else {
+            assert_success(&output);
+            assert!(deployment.directory.join(MANAGER_NAME).is_file());
+        }
+
+        let deployment = Deployment::new();
+        fs::remove_dir(&deployment.directory).unwrap();
+        fs::remove_file(deployment.bin.join("mkdir")).unwrap();
+        write_executable(&deployment.bin.join("mkdir"), MOCK_MKDIR);
+        fs::remove_file(deployment.bin.join("sudo")).unwrap();
+        let output = deployment.run("", "n", "y", &[]);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("sudo is required to run: mkdir"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("Could not create installation directory"),
+            "{stderr}"
+        );
+        assert!(!deployment.root.0.join("requests").exists());
+    }
+}
+
+#[test]
+fn installation_failures_report_completed_changes() {
+    for (tool, target, completed) in [
+        ("mv", MANAGER_NAME, vec![]),
+        ("mv", "manager.toml", vec![MANAGER_NAME]),
+        ("mv", "FishingBot.jar", vec![MANAGER_NAME, "manager.toml"]),
+        (
+            "rm",
+            "fishingbot.json",
+            vec![MANAGER_NAME, "manager.toml", "FishingBot.jar"],
+        ),
+    ] {
+        let deployment = Deployment::new();
+        deployment.existing_files();
+        let executable = deployment.bin.join(tool);
+        let real = fs::canonicalize(&executable).unwrap();
+        fs::remove_file(&executable).unwrap();
+        write_executable(&executable, MOCK_FILE_OPERATION);
+        let destination = deployment.directory.join(target);
+        let output = deployment.run(
+            "",
+            "n",
+            "y",
+            &[
+                ("TEST_REAL_OPERATION", real.to_str().unwrap()),
+                ("TEST_FAIL_TARGET", destination.to_str().unwrap()),
+            ],
+        );
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("installation may be incomplete"), "{error}");
+        assert!(
+            error.contains(&format!(
+                "{} {target}",
+                if tool == "rm" {
+                    "Removing"
+                } else {
+                    "Replacing"
+                }
+            )),
+            "{error}"
+        );
+        assert!(
+            error.contains("failed operation may also have changed its target"),
+            "{error}"
+        );
+        if completed.is_empty() {
+            assert!(
+                error.contains("No managed files were successfully replaced or removed"),
+                "{error}"
+            );
+        }
+        for name in [MANAGER_NAME, "manager.toml", "FishingBot.jar"] {
+            assert_eq!(
+                error.contains(&format!("  Replaced {name}\n")),
+                completed.contains(&name),
+                "{error}"
+            );
+            assert_eq!(
+                fs::read_to_string(deployment.directory.join(name)).unwrap() == "old",
+                !completed.contains(&name)
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(deployment.directory.join("fishingbot.json")).unwrap(),
+            "old"
+        );
+    }
+}
+
+#[test]
+fn permission_failure_after_replacement_reports_all_completed_changes() {
+    let deployment = Deployment::new();
+    deployment.existing_files();
+    let chown = deployment.bin.join("chown");
+    let real_chown = fs::canonicalize(&chown).unwrap();
+    fs::remove_file(&chown).unwrap();
+    write_executable(&chown, MOCK_RECURSIVE_CHOWN_FAILURE);
+    let output = deployment.run(
+        "",
+        "n",
+        "y",
+        &[("TEST_REAL_CHOWN", real_chown.to_str().unwrap())],
+    );
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("Repairing installation permissions failed"),
+        "{error}"
+    );
+    for name in [MANAGER_NAME, "manager.toml", "FishingBot.jar"] {
+        assert!(error.contains(&format!("  Replaced {name}\n")), "{error}");
+    }
+    assert!(
+        error.contains("Removed fishingbot.json if present"),
+        "{error}"
+    );
+    assert!(!deployment.directory.join("fishingbot.json").exists());
 }
 
 #[test]
@@ -431,7 +722,14 @@ fn runtime_version_checks_warn_below_the_minimum_and_allow_deployment() {
             &deployment.bin.join(tool),
             &format!("#!/bin/bash\nprintf '%s\\n' '{version_output}' >&2\n"),
         );
-        let output = deployment.run("", "n", "y", &[]);
+        let output = if warning {
+            deployment.run_input(
+                &format!("n\n{}\ny\n\nn\n", deployment.directory.display()),
+                &[],
+            )
+        } else {
+            deployment.run("", "n", "y", &[])
+        };
         assert_success(&output);
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
@@ -464,7 +762,10 @@ fn missing_failed_or_unrecognized_runtime_commands_only_warn() {
             } else {
                 fs::remove_file(deployment.bin.join(tool)).unwrap();
             }
-            let output = deployment.run("", "n", "y", &[]);
+            let output = deployment.run_input(
+                &format!("n\n{}\ny\n\nn\n", deployment.directory.display()),
+                &[],
+            );
             assert_success(&output);
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(
@@ -476,6 +777,90 @@ fn missing_failed_or_unrecognized_runtime_commands_only_warn() {
             assert!(!deployment.root.0.join("sudo.log").exists());
         }
     }
+}
+
+#[test]
+fn installs_selected_dependencies_and_rechecks_versions() {
+    for (manager, java_package) in [
+        ("apt-get", "openjdk-25-jre-headless"),
+        ("dnf", "java-25-openjdk-headless"),
+    ] {
+        let deployment = Deployment::new();
+        fs::remove_file(deployment.bin.join("java")).unwrap();
+        fs::remove_file(deployment.bin.join("screen")).unwrap();
+        write_executable(&deployment.bin.join(manager), MOCK_PACKAGE_MANAGER);
+        let output = deployment.run_input(
+            &format!("\n\n{}\ny\n\nn\n", deployment.directory.display()),
+            &[("TEST_PACKAGE_INSTALLS", "1")],
+        );
+        assert_success(&output);
+        let log = fs::read_to_string(deployment.root.0.join("packages.log")).unwrap();
+        let expected = if manager == "apt-get" {
+            format!(
+                "apt-get update\napt-get install -y {java_package}\napt-get install -y screen\n"
+            )
+        } else {
+            format!("dnf install -y {java_package}\ndnf install -y screen\n")
+        };
+        assert_eq!(log, expected);
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("still does not meet"));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.find("Install or upgrade Java").unwrap()
+                < stdout.find("Installation directory:").unwrap()
+        );
+        assert!(deployment.directory.join(MANAGER_NAME).is_file());
+    }
+}
+
+#[test]
+fn dependency_installation_failures_and_unavailable_managers_allow_deployment() {
+    for (manager, failure) in [
+        (None, ""),
+        (Some("apt-get"), "update"),
+        (Some("dnf"), "install"),
+        (Some("dnf"), ""),
+    ] {
+        let deployment = Deployment::new();
+        fs::remove_file(deployment.bin.join("java")).unwrap();
+        if let Some(manager) = manager {
+            write_executable(&deployment.bin.join(manager), MOCK_PACKAGE_MANAGER);
+        }
+        let output = deployment.run_input(
+            &format!("y\n{}\ny\n\nn\n", deployment.directory.display()),
+            &[("TEST_PACKAGE_FAILURE", failure)],
+        );
+        assert_success(&output);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if manager.is_none() {
+            assert!(stderr.contains("Neither apt-get nor dnf"));
+        } else {
+            assert!(stderr.contains("still does not meet"), "{stderr}");
+            if !failure.is_empty() {
+                assert!(stderr.contains("simulated package failure"), "{stderr}");
+            }
+        }
+        assert!(deployment.directory.join(MANAGER_NAME).is_file());
+    }
+}
+
+#[test]
+fn declining_one_dependency_installs_only_the_other() {
+    let deployment = Deployment::new();
+    fs::remove_file(deployment.bin.join("java")).unwrap();
+    fs::remove_file(deployment.bin.join("screen")).unwrap();
+    write_executable(&deployment.bin.join("dnf"), MOCK_PACKAGE_MANAGER);
+    let output = deployment.run_input(
+        &format!("n\ny\n{}\ny\n\nn\n", deployment.directory.display()),
+        &[("TEST_PACKAGE_INSTALLS", "1")],
+    );
+    assert_success(&output);
+    assert_eq!(
+        fs::read_to_string(deployment.root.0.join("packages.log")).unwrap(),
+        "dnf install -y screen\n"
+    );
+    assert!(!deployment.bin.join("java").exists());
+    assert!(deployment.directory.join(MANAGER_NAME).is_file());
 }
 
 #[test]
@@ -570,7 +955,7 @@ fn rejects_symlink_destinations_without_touching_targets() {
 }
 
 #[test]
-fn repairs_managed_permissions_without_following_symlinks() {
+fn repairs_all_permissions_without_following_symlinks() {
     let deployment = Deployment::new();
     let raw = deployment.directory.join("bots/123/duck/logs/raw");
     fs::create_dir_all(&raw).unwrap();
@@ -579,6 +964,10 @@ fn repairs_managed_permissions_without_following_symlinks() {
     fs::set_permissions(&token, fs::Permissions::from_mode(0o400)).unwrap();
     fs::set_permissions(&raw, fs::Permissions::from_mode(0o777)).unwrap();
     fs::set_permissions(&deployment.directory, fs::Permissions::from_mode(0o777)).unwrap();
+    let other = deployment.directory.join("other/data");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "other file").unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o466)).unwrap();
     let outside = deployment.root.0.join("outside");
     fs::create_dir(&outside).unwrap();
     let target = outside.join("log");
@@ -599,6 +988,12 @@ fn repairs_managed_permissions_without_following_symlinks() {
         );
     }
     assert_eq!(mode(&token), 0o600);
+    assert_eq!(mode(&other), 0o644);
+    let metadata = fs::metadata(&other).unwrap();
+    assert_eq!(
+        (metadata.uid(), metadata.gid()),
+        (deployment.uid, deployment.gid)
+    );
     assert_eq!(fs::read_to_string(&token).unwrap(), "credential");
     let after = fs::metadata(&target).unwrap();
     assert_eq!(
@@ -668,6 +1063,11 @@ fn sudo_uses_the_original_user_and_direct_root_is_rejected() {
             (deployment.uid, deployment.gid)
         );
     }
+
+    let output = deployment.run("", "", "y", &[]);
+    assert_success(&output);
+    let unit = fs::read_to_string(deployment.root.0.join("service")).unwrap();
+    assert!(unit.contains(&format!("User={}\n", deployment.owner)));
 }
 
 #[test]
@@ -692,6 +1092,7 @@ fn creates_or_replaces_and_enables_the_service_by_default_without_starting_it() 
     assert!(String::from_utf8_lossy(&output.stdout).contains("Service created"));
     let unit = fs::read_to_string(deployment.root.0.join("service")).unwrap();
     let directory = deployment.directory.to_str().unwrap();
+    assert!(unit.contains(&format!("User={}\n", deployment.owner)));
     assert!(unit.contains(&format!("WorkingDirectory={directory}\n")));
     assert!(unit.contains(&format!("ExecStart={directory}/{MANAGER_NAME}\n")));
     let sudo_log = fs::read_to_string(deployment.root.0.join("sudo.log")).unwrap();
@@ -704,7 +1105,7 @@ fn creates_or_replaces_and_enables_the_service_by_default_without_starting_it() 
         format!("systemctl enable {MANAGER_NAME}.service")
     );
     assert!(String::from_utf8_lossy(&output.stdout).ends_with(&format!(
-        "Deployment complete. Edit {directory}/manager.toml before starting or restarting the manager or rebooting.\n"
+        "Deployment complete. Edit {directory}/manager.toml before starting the manager or rebooting.\n"
     )));
 
     let service = deployment
@@ -751,7 +1152,7 @@ fn declining_service_setup_still_ends_with_the_configuration_reminder() {
         assert_success(&output);
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.ends_with(&format!(
-            "Deployment complete. Edit {}/manager.toml before starting or restarting the manager or rebooting.\n",
+            "Deployment complete. Edit {}/manager.toml before starting the manager or rebooting.\n",
             deployment.directory.display()
         )));
         let log = deployment.root.0.join("sudo.log");
@@ -763,6 +1164,117 @@ fn declining_service_setup_still_ends_with_the_configuration_reminder() {
         } else {
             assert!(!log.exists());
             assert!(!stdout.contains("Enable this service at boot"));
+        }
+    }
+}
+
+#[test]
+fn service_enablement_warning_depends_on_actual_state() {
+    for (state, enabled, unknown) in [
+        ("enabled", true, false),
+        ("enabled-runtime", true, false),
+        ("disabled", false, false),
+        ("not-found", false, false),
+        ("error", false, true),
+        ("static", false, true),
+    ] {
+        for replace in ["n", "y"] {
+            let deployment = Deployment::new();
+            let service = deployment
+                .systemd_dir
+                .join(format!("{MANAGER_NAME}.service"));
+            fs::write(&service, "existing service").unwrap();
+            let output = deployment.run_input(
+                &format!("{}\ny\n\n{replace}\nn\n", deployment.directory.display()),
+                &[("TEST_SERVICE_STATE", state)],
+            );
+            assert_success(&output);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let warning = stdout.find("This service is already enabled;");
+            assert_eq!(warning.is_some(), enabled, "{state}: {stdout}");
+            if let Some(warning) = warning {
+                assert!(warning < stdout.find("Replace the existing systemd service").unwrap());
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                stderr.contains("Could not determine whether the service is enabled"),
+                unknown,
+                "{state}: {stderr}"
+            );
+            assert!(stdout.contains("before starting the manager or rebooting."));
+            if replace == "n" {
+                assert_eq!(fs::read_to_string(service).unwrap(), "existing service");
+                assert!(!deployment.root.0.join("sudo.log").exists());
+            } else {
+                let log = fs::read_to_string(deployment.root.0.join("sudo.log")).unwrap();
+                assert_eq!(log.lines().count(), 2);
+                assert!(log.contains("systemctl daemon-reload"));
+                assert!(!log.contains("systemctl enable"));
+                assert!(!log.contains("systemctl disable"));
+            }
+        }
+    }
+}
+
+#[test]
+fn published_install_commands_do_not_run_sudo_on_download_failure() {
+    let tutorial_command = TUTORIAL
+        .split("### 1.1. Script installation")
+        .nth(1)
+        .unwrap()
+        .split("```bash\n")
+        .nth(1)
+        .unwrap()
+        .split("\n```")
+        .next()
+        .unwrap()
+        .replace("VERSION", "1.2.3");
+    let release_command = RELEASE_WORKFLOW
+        .lines()
+        .find(|line| line.trim_start().starts_with("bash -c 'script=$(curl"))
+        .unwrap()
+        .trim()
+        .replace("${{ github.repository }}", "owner/repo")
+        .replace("${{ github.ref_name }}", "v1.2.3")
+        .replace("${{ steps.version.outputs.version }}", "1.2.3");
+
+    for command in [tutorial_command, release_command] {
+        for download in ["success", "failure", "empty"] {
+            let deployment = Deployment::new();
+            write_executable(
+                &deployment.bin.join("curl"),
+                "#!/usr/bin/env bash\ncase $TEST_FETCH in failure) echo 'download failed' >&2; exit 22 ;; empty) exit 0 ;; esac\nprintf 'read -r answer; printf \"received:%%s\\\\n\" \"$answer\"\\n'\n",
+            );
+            write_executable(
+                &deployment.bin.join("sudo"),
+                "#!/usr/bin/env bash\nprintf 'sudo called\\n' >> \"$TEST_SUDO_LOG\"\nexec \"$@\"\n",
+            );
+            let mut child = Command::new("bash")
+                .args(["-c", &command])
+                .env("PATH", &deployment.bin)
+                .env("TEST_SUDO_LOG", deployment.root.0.join("sudo.log"))
+                .env("TEST_FETCH", download)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            if let Err(error) = child.stdin.take().unwrap().write_all(b"input\n") {
+                assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
+            }
+            let output = child.wait_with_output().unwrap();
+            if download != "success" {
+                assert!(!output.status.success());
+                assert!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .contains("Failed to download deployment script.")
+                );
+                assert!(!deployment.root.0.join("sudo.log").exists());
+            } else {
+                assert_success(&output);
+                assert!(String::from_utf8_lossy(&output.stdout).contains("received:input"));
+                assert!(deployment.root.0.join("sudo.log").exists());
+            }
         }
     }
 }
