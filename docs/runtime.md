@@ -59,7 +59,8 @@ The process logger writes to stderr and `<executable directory>/logs/<timestamp>
 Each launch creates a filtered log under the bot's `logs/` directory. FishingBot output is
 filtered with `keywords.filter_regex`, then appended with `tee -a`; `/log` reads the latest
 timestamped log. FishingBot's raw `logs/raw/log0.log` is a symlink to
-`fishingbot.raw_log_discard_path` (`/dev/null` by default). An unreadable bot log directory
+`fishingbot.raw_log_discard_path` (`/dev/null` by default). The raw log directory is reset
+before each launch, removing any other files it contains. An unreadable bot log directory
 is treated as having no latest log.
 
 ## 8. Discord connection watchdog

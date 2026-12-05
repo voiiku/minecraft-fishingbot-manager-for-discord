@@ -69,16 +69,6 @@ fn reset_raw_logs_dir(
     game_log_file_name: &str,
     discard_path: &str,
 ) -> PathBuf {
-    for file_name in unexpected_game_log_file_names(raw_logs_dir, discard_path) {
-        log::warn!(
-            "{}",
-            crate::text!(
-                "unexpected_game_log_file",
-                file_name,
-                raw_logs_dir.display()
-            )
-        );
-    }
     if let Err(error) = fs::remove_dir_all(raw_logs_dir)
         && error.kind() != std::io::ErrorKind::NotFound
     {
@@ -106,26 +96,6 @@ fn reset_raw_logs_dir(
         );
     }
     raw_logs_dir.to_path_buf()
-}
-
-fn unexpected_game_log_file_names(raw_logs_dir: &Path, discard_path: &str) -> Vec<String> {
-    let Ok(dir_reader) = fs::read_dir(raw_logs_dir) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = dir_reader
-        .flatten()
-        .filter_map(|entry| {
-            let is_discard_link =
-                fs::read_link(entry.path()).is_ok_and(|target| target == Path::new(discard_path));
-            if is_discard_link {
-                None
-            } else {
-                Some(entry.file_name().to_str()?.to_string())
-            }
-        })
-        .collect();
-    names.sort();
-    names
 }
 
 #[cfg(test)]
