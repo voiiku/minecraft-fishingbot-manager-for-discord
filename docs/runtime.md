@@ -1,75 +1,86 @@
 # Runtime
 
-The runtime owns configuration, bot directories, screen sessions, the startup queue, logs
-and shutdown. Discord command permissions are checked in the command layer.
+The runtime manages configuration, FishingBot directories and screen sessions, the startup queue, logs and shutdown. Discord command authorization is handled by the command layer.
 
 ## 1. Initialization
 
-`runtime::initialize()` loads `ManagerConfig`, installs `ProcessLog`, starts `StartupQueue`,
-and creates or validates `FishingBotConfig`, in that order. Configuration and queue errors
-are permanent. If the process log file cannot be created, logging falls back to the terminal.
+At startup, `runtime::initialize()` performs these steps in order:
+
+1. Load and validate `ManagerConfig`.
+2. Install `ProcessLog`.
+3. Start `StartupQueue`.
+4. Create or validate `FishingBotConfig`.
+
+Configuration and queue initialization errors are permanent. If the process log file cannot be created, logging continues in the terminal. After runtime initialization, the manager starts the Discord connection.
 
 ## 2. Bot directories and sessions
 
-Bot directories are `base_dir/bots/<Discord user ID>/<bot name>`. A nonempty token file marks
-an account as ready to start; it does not prove that the credential is valid. Screen session
-names combine `runtime.screen_prefix` with the normalized bot name. Batch operations use
-session snapshots; root-directory and session errors are reported by their callers.
-Unreadable owner directories are skipped.
+Each bot has a directory at `base_dir/bots/<Discord user ID>/<bot name>`. Bot names are normalized to lowercase. 
+Screen session names combine `runtime.screen_prefix` with the normalized name.
+The presence of the configured token file marks a bot as token-ready for listings and target selection; it does not prove that the file contains a valid credential. 
+Batch operations use screen session snapshots. Errors reading the bot root or screen sessions are reported, while unreadable individual owner directories are skipped.
 
 ## 3. Status
 
-The manager queries FishingBot's `/status` rather than storing fishing state. The response
-provides joined, paused, no-rod, bobber and last-fishing-action fields. A query timeout or
-unavailable response is reported; "not paused" does not guarantee active fishing.
-Status-based operations require a JAR supporting `/status`; pausing also requires `/pause`
-and `/unpause`. The log filter must retain status responses. Responses have no request ID,
-so a delayed or externally triggered response can be mistaken for the current query.
+The manager queries FishingBot's `/status` instead of caching fishing state. The response includes joined, paused, no-rod, bobber and last-fishing-action fields. A timeout or unavailable response is reported; "not paused" does not guarantee active fishing.
+
+Status-based operations require a JAR that supports `/status`, and pause operations also
+require `/pause` and `/unpause`. 
+The log filter must retain status responses. Because responses have no request ID, a delayed or externally triggered response can be mistaken for the current query.
 
 ## 4. Startup queue and stopping
 
-`/start`, `/startall`, `/restart` and `/restartall` share a FIFO queue. A worker dequeues up
-to `max_batch_size` bots, spacing launches within a batch by `bot_login_interval` and batch
-dequeues by `batch_login_interval`. The first dequeue also waits from queue initialization.
-The queue has a bounded waiting capacity and is not persisted. `/bot login` bypasses it.
+`/start`, `/startall`, `/restart` and `/restartall` share an in-memory FIFO queue with bounded waiting capacity. `/bot login` bypasses the queue.
 
-After launch, the manager checks session survival immediately and after `check_grace`, then
-queries `/status`. Stopping sends an interrupt, waits `stop_grace`, force-kills remaining
-sessions, waits `stop_settle` and checks again. Shutdown cancels pending starts and checks
-for late sessions. Reports describe remaining sessions and errors rather than assuming success.
+The worker dequeues up to `max_batch_size` bots at a time.
+ `bot_login_interval` spaces launches within a batch; `batch_login_interval` spaces batch dequeues. 
+ The first dequeue also waits until that interval has elapsed since queue initialization.
+
+For queued starts, the manager checks session survival immediately and after `check_grace`,
+then queries `/status`. A successful report is a point-in-time result, not a guarantee that
+the bot will stay connected.
+
+Stopping sends an interrupt, waits `stop_grace`, force-quits remaining screen sessions, then
+waits `stop_settle` and checks again. Shutdown cancels pending starts and checks for sessions
+that appeared during cleanup. Reports include remaining sessions and errors.
 
 ## 5. Reports
 
-`Report` assembles titles, counts and nonempty detail sections. It truncates by whole lines
-using a UTF-16 length target and appends an omitted-line note. An extremely small target may
-still be exceeded by that note. `/log` and `/show botconfig` use attachments instead.
+`Report` combines titles, counts and nonempty detail sections. It truncates at whole lines to fit a UTF-16 length target and adds an omitted-line note. An extremely small target may still be exceeded by the note. `/log` and `/show botconfig` use attachments instead.
 
 ## 6. Configuration access
 
-`ManagerConfig::get_or_init()` returns the cached configuration, initializing it on first
-use. Missing manager configuration produces a template and exits; invalid configuration
-causes a permanent shutdown. FishingBot configuration is validated separately at startup.
-See [configuration](config.md).
+`ManagerConfig::get_or_init()` loads the manager configuration on first use and returns the
+cached value thereafter. If `manager.toml` is missing, the manager creates a template and exits. 
+Invalid configuration causes a permanent shutdown. The shared FishingBot configuration is created or validated separately during initialization. See [configuration](config.md).
 
 ## 7. Logs
 
 The process logger writes to stderr and `<executable directory>/logs/<timestamp>.log`.
-`[log] debug` controls levels; bootstrap messages can appear before the logger is installed.
+`[log] debug` controls log levels. Bootstrap messages may appear before the logger is installed.
 
-Each launch creates a filtered log under the bot's `logs/` directory. FishingBot output is
-filtered with `keywords.filter_regex`, then appended with `tee -a`; `/log` reads the latest
-timestamped log. FishingBot's raw `logs/raw/log0.log` is a symlink to
-`fishingbot.raw_log_discard_path` (`/dev/null` by default). The raw log directory is reset
-before each launch, removing any other files it contains. An unreadable bot log directory
-is treated as having no latest log.
+Each FishingBot launch creates a timestamped log in that bot's `logs/` directory. Lines
+matching `keywords.filter_regex` are excluded from its output; the rest are appended with
+`tee -a`. `/log` reads the latest timestamped log; an unreadable bot log directory is
+treated as having no latest log.
+
+Before each launch, the manager attempts to reset the bot's `logs/raw/` directory, removing
+its contents, and link `logs/raw/log0.log` to `fishingbot.raw_log_discard_path` (`/dev/null`
+by default). Failures are logged as warnings.
 
 ## 8. Discord connection watchdog
 
-The watchdog requests a reconnect if no initial READY or RESUMED arrives within twice
-`timing.watchdog_window`, or authenticated Discord REST probes fail continuously for that
-window. Probes run at one third of the window. The connection loop stops bots, waits one
-window and rebuilds the client. Permanent setup failures exit instead.
+The watchdog requests a reconnect when either condition occurs:
 
-On SIGTERM or Ctrl+C, the manager attempts cleanup and reports the result. With systemd
-`KillMode=control-group`, child processes may receive the signal concurrently; the report
-confirms whether sessions remain rather than relying on a stopped count.
+* No initial READY or RESUMED event arrives within twice `timing.watchdog_window`
+  (`NeverReady`).
+* After a handshake, authenticated Discord REST probes fail continuously for the window
+  (`Unreachable`).
+
+Probes run approximately every third of the window. After a disconnect, the connection loop
+attempts to stop bots, waits one window and rebuilds the client. Permanent setup failures
+exit instead.
+
+On SIGTERM or Ctrl+C, the manager attempts cleanup and reports the result. With systemd's
+`KillMode=control-group`, child processes may receive the signal at the same time; the
+report checks whether sessions remain rather than relying on a stopped count.

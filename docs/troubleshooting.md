@@ -1,13 +1,33 @@
 # Troubleshooting
 
+## Contents
+
+* [1. Logs](#1-where-are-the-logs)
+* [2. Commands do not appear](#2-the-projects-commands-do-not-appear-after-typing--in-discord)
+* [3. A command fails or does not respond](#3-a-command-fails-or-does-not-respond)
+* [4. No framework logs](#4-the-program-log-contains-no-framework-serenity-poise-logs)
+* [5. Discord initialization failed: Missing Access](#5-the-program-log-says-discord-initialization-failed-missing-access-and-the-process-exits-right-after-connecting)
+* [6. A FishingBot fails to start or exits](#6-a-fishingbot-fails-to-start-or-exits-after-start)
+* [7. NeverReady](#7-the-log-shows-neverready-the-handshake-never-completes-after-startup)
+* [8. Unreachable](#8-the-log-shows-unreachable)
+* [9. Little FishingBot log output](#9-the-fishing-bot-log-contains-very-little-output)
+* [10. Reported state differs from the game](#10-the-reported-bot-state-does-not-match-what-is-happening-in-game)
+* [11. Some bots fail to start with `/startall`](#11-some-bots-fail-to-start-with-startall)
+* [12. A bot exits after a batch start](#12-a-bot-exits-after-a-batch-start)
+* [13. Config changes and running bots](#13-will-changing-the-config-affect-bots-that-are-already-running)
+* [14. Orphaned bot processes](#14-how-can-i-check-for-orphaned-bot-processes)
+* [15. Config rejected after an upgrade](#15-startup-rejects-a-config-field-after-an-upgrade)
+* [16. Multiple replies to a command](#16-the-same-command-receives-multiple-replies)
+* [17. Related documents](#17-related-documents)
+
 Common problems and how to diagnose them.
 
 ## 1. Where are the logs?
 
 This program writes two kinds of logs:
 
-* Program log: `<deployment directory>/logs/year-month-day-hour-minute-second.log`. A new file is created at every startup and cleaned up manually by the administrator.
-* Fishing bot log (after filtering): `<base_dir>/bots/<user ID>/<bot name>/logs/year-month-day-hour-minute-second.log`. This is the log `/log` reads.
+* Program log: `<base_dir>/logs/year-month-day-hour-minute-second.log`. A new file is created at every startup.
+* Fishing bot log (after filtering): `<base_dir>/bots/<user ID>/<bot name>/logs/year-month-day-hour-minute-second.log`. This is the command `/log` reads.
 
 FishingBot.jar's own raw log is written to `/dev/null` and discarded by default, so only the filtered log remains on disk. Change `fishingbot.raw_log_discard_path` to change the symlink target.
 
@@ -21,9 +41,9 @@ FishingBot.jar's own raw log is written to `/dev/null` and discarded by default,
 
 ## 3. A command fails or does not respond
 
-1. The bot exited unexpectedly. Check the newest program log under `<deployment directory>/logs/`; use `/log <bot name>` for the bot log.
+1. The bot exited unexpectedly. Check the newest program log under `<deployment directory>/logs/`.
 2. The bot lacks the Send Messages permission in that channel.
-3. A network interruption prevented Discord from receiving the acknowledgement within three seconds, so the interaction timed out (rare).
+3. A network interruption prevented Discord from receiving the acknowledgement within three seconds.
 
 ### The program log says ``[WARN] framework error: unknown interaction `whoami` ``
 
@@ -86,16 +106,12 @@ Stop the manager and its FishingBot sessions before repairing ownership for the 
 that will run them. Give that account directory read/write/search access and file
 read/write access; do not use `chmod 777` or follow log symlinks when changing permissions.
 The deployment script repairs its managed paths, but also overwrites configuration:
-back up settings before reinstalling. Use the same account for subsequent runs to avoid
-recreating the problem.
-
-JSON object field order is irrelevant: FishingBot reads fields by name. Reordering
-`fishingbot.json` does not fix a permission or connection failure.
+back up settings before reinstalling. 
 
 ## 7. The log shows `NeverReady` (the handshake never completes after startup)
 
 * Test the HTTP API with `curl -sS -o /dev/null -w '%{http_code}\n' https://discord.com/api/v10/gateway`. A `200` confirms HTTP access to that endpoint, not WebSocket connectivity.
-* Check that `[discord] token` is correct (an extra space or a missing segment is enough to fail).
+* Check that `[discord] token` is correct.
 * If using a proxy, verify that it supports and is configured for WebSocket connections.
 
 ## 8. The log shows `Unreachable`
@@ -120,9 +136,8 @@ Check the latest filtered log from `/log` against the `[keywords]` configuration
 
 ## 11. Some bots fail to start with `/startall`
 
-* Authentication requests may be rate-limited. `/start`, `/startall`, `/restart` and
-  `/restartall` share a queue. The example uses one bot per batch and a 20-second interval
-  between batch dequeues. Launch and network delays can change the actual sign-in gap.
+* MicroSoft authentication are rate-limited. `/start`, `/startall`, `/restart` and
+  `/restartall` share a queue. The default confugration uses one bot per batch and a 20-second interval between batch dequeues. Launch and network delays can change the actual sign-in gap.
   See section 12 for details.
 * The transient memory peak of a batch start may exceed available memory. If the system terminates a process, the report may say "failed to start"; check the logs for the cause. Lower the heap limit in `runtime.java_opts`, or reduce `max_batch_size` or increase `bot_login_interval`. Increase `timing.check_grace` if verification needs to cover a longer startup phase.
 
@@ -139,11 +154,6 @@ This is a starting point, not a guaranteed sign-in rate: launching and authentic
 take different amounts of time, and other sign-ins may also affect the service's limits.
 For larger batches, `bot_login_interval` spaces launches within a batch, while
 `batch_login_interval` spaces dequeues. See [configuration](config.md) for details.
-
-If the logs suggest rate limiting, increase the intervals and allow time before retrying.
-Use `/start <bot name>` for a stopped bot; `/restart` requires a running session. If a
-process fails only after the verification window, increasing `timing.check_grace` can help
-the initial report catch that failure.
 
 ## 13. Will changing the config affect bots that are already running?
 
@@ -162,18 +172,7 @@ stop the specific remaining sessions and JVMs. Do not assume a restart alone rem
 ## 15. Startup rejects a config field after an upgrade
 
 At startup, this program validates the config and rejects unknown fields. Back up the old
-configuration, then compare it with the new release's
-[example template](../src/runtime/config/manager.example.toml) and migrate the settings
-before restarting. Use the template from the version you installed, and preserve your token
-and other existing values securely.
-
-Fields changed by the config cleanup:
-
-* Replace old startup interval keys with `[startup_queue] bot_login_interval` and
-  `batch_login_interval`, in seconds. These govern within-batch and between-batch timing respectively.
-* `[timing]` no longer has `probe_interval_ms` or `first_handshake_timeout_ms`: both are derived from `watchdog_window` (the probe interval is one third of the window, the first-handshake timeout twice it).
-* Remove `paths.fishingbot_config_file_name` and migrate any existing JSON to
-  `base_dir/fishingbot.json` before startup; see [configuration](config.md#21-upgrading-an-existing-configuration).
+configuration, then compare it with the new release's [example template](../src/runtime/config/manager.example.toml) and migrate the settings before restarting.
 
 ## 16. The same command receives multiple replies
 

@@ -1,14 +1,12 @@
 # Architecture
 
 The manager controls local FishingBot processes through Discord slash commands and GNU screen.
-See the [documentation index](index.md) for deployment and operational guides.
 
 ## 1. Startup
 
 `src/main.rs` initializes the runtime and starts Discord. `runtime::initialize()` loads and
 validates the manager configuration, installs the process logger, starts the startup queue,
-and creates or validates the FishingBot configuration. Permanent failures exit with code 1;
-configuration failures before loading cannot perform config-dependent bot cleanup.
+and creates or validates the FishingBot configuration. Permanent failures exit with code 1.
 
 ## 2. Directory structure
 
@@ -43,4 +41,3 @@ Screen session state is used for process management. See [runtime](runtime.md) a
 ## 5. Development
 
 Keep functionality in its owning module and avoid duplicating permission checks or state.
-See [localization](i18n.md) for language changes.

@@ -17,8 +17,7 @@ This Discord bot manages multiple [FishingBot](https://github.com/MrKinau/Fishin
 * It is intended for players who fish while AFK on a Minecraft server and want to manage
   several accounts in one place, not for single-player use.
 * It reduces the need to run separate fishing bots on multiple machines.
-* It supports common tasks such as pausing fishing, sending commands and chat messages,
-  and reading logs.
+* It supports common tasks such as pausing fishing, sending commands and chat messages, and reading logs.
 
 ## 2. Deployment
 
@@ -62,7 +61,6 @@ See the [commands](docs/commands.md) for permissions, target selection and repli
 ## 4. Project status
 
 * Maintained by one person and still in testing. Configuration fields and command replies may change; incompatible changes are described in the release notes.
-* A web panel and built-in proxy service are out of scope.
 * A future goal is a built-in fishing bot written in Rust, as an alternative to `FishingBot.jar`.
 
 ## 5. License
