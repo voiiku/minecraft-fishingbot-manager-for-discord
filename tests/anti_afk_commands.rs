@@ -27,9 +27,12 @@ fn anti_afk_commands_and_status() {
             );
             assert!(
                 commands::queries::show_status()
-                    .unwrap_or_else(|message| message)
-                    .contains(minecraft_fishingbot_manager_for_discord::__text!(
-                        "anti_afk_status_stopped"
+                    .expect("query status")
+                    .iter()
+                    .any(|page| page.content.contains(
+                        minecraft_fishingbot_manager_for_discord::__text!(
+                            "anti_afk_status_stopped"
+                        )
                     ))
             );
             assert_eq!(
@@ -52,9 +55,12 @@ fn anti_afk_commands_and_status() {
             );
             assert!(
                 commands::queries::show_status()
-                    .unwrap_or_else(|message| message)
-                    .contains(minecraft_fishingbot_manager_for_discord::__text!(
-                        "anti_afk_status_running"
+                    .expect("query status")
+                    .iter()
+                    .any(|page| page.content.contains(
+                        minecraft_fishingbot_manager_for_discord::__text!(
+                            "anti_afk_status_running"
+                        )
                     ))
             );
             assert_eq!(
@@ -71,9 +77,12 @@ fn anti_afk_commands_and_status() {
             );
             assert!(
                 commands::queries::show_status()
-                    .unwrap_or_else(|message| message)
-                    .contains(minecraft_fishingbot_manager_for_discord::__text!(
-                        "anti_afk_status_stopped"
+                    .expect("query status")
+                    .iter()
+                    .any(|page| page.content.contains(
+                        minecraft_fishingbot_manager_for_discord::__text!(
+                            "anti_afk_status_stopped"
+                        )
                     ))
             );
         });

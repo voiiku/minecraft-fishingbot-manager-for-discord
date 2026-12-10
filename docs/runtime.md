@@ -24,6 +24,9 @@ Batch operations use screen session snapshots. Errors reading the bot root or sc
 
 The manager queries FishingBot's `/status` instead of caching fishing state. The response includes joined, paused, no-rod, bobber and last-fishing-action fields. A timeout or unavailable response is reported; "not paused" does not guarantee active fishing.
 
+`/show status` displays sessions in cards, with up to 10 cards per message, and lists queued
+bots separately. Cards show join status, pause status, rod availability and session uptime.
+
 Status-based operations require a JAR that supports `/status`, and pause operations also
 require `/pause` and `/unpause`. 
 The log filter must retain status responses. Because responses have no request ID, a delayed or externally triggered response can be mistaken for the current query.

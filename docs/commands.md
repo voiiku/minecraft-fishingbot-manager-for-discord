@@ -70,7 +70,7 @@ that input reached a session.
 * `/ping [host] [port]` probes a Minecraft server. Omitted options use the `[ping]` defaults;
   explicitly supplied hosts must resolve only to public addresses.
 * `/checkserver` reports the host's resource usage.
-* `/show status` queries running, token-ready bots and lists queued bots and anti-AFK status.
+* `/show status` shows running bot sessions as cards, up to 10 per message, with anti-AFK status and a separate queued-bot list.
 * `/show botconfig` attaches the shared `fishingbot.json`.
 * `/show mybots` lists your bots and their token presence; `/show allbots` lists all bots;
   `/show admins` lists administrators.

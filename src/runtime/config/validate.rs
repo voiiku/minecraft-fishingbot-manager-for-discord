@@ -112,6 +112,10 @@ fn validate_constants(constants: &Constants) -> Result<(), String> {
         ),
         ("max_reply_chars", constants.max_reply_chars == 0),
         (
+            "status_cards_per_page",
+            constants.status_cards_per_page == 0 || constants.status_cards_per_page > 10,
+        ),
+        (
             "max_command_description_utf16",
             constants.max_command_description_utf16 == 0,
         ),

@@ -6,6 +6,17 @@ mod common;
 use minecraft_fishingbot_manager_for_discord::runtime::config::{self, FishingBotConfig};
 use minecraft_fishingbot_manager_for_discord::runtime::shutdown;
 
+fn status_card<'a>(
+    pages: &'a [commands::queries::StatusPage],
+    name: &str,
+) -> &'a poise::serenity_prelude::Embed {
+    pages
+        .iter()
+        .flat_map(|page| &page.cards)
+        .find(|card| card.title.as_deref() == Some(name))
+        .expect("bot status card not found")
+}
+
 #[test]
 fn screen_queries_login_and_anti_afk() {
     const CHILD: &str = "FISHBOT_QUERY_FAILURE_TEST_CHILD";
@@ -71,16 +82,29 @@ fn screen_queries_login_and_anti_afk() {
                 assert!(reply.contains("Host uptime:"), "{reply}");
             }
             "status" => {
-                let reply = commands::queries::show_status().unwrap_or_else(|message| message);
-                assert!(reply.contains("duck"), "{reply}");
-                assert!(reply.contains("goose"), "{reply}");
+                let pages = commands::queries::show_status().expect("query status");
+                status_card(&pages, "duck");
+                status_card(&pages, "goose");
                 assert!(
-                    reply.contains(minecraft_fishingbot_manager_for_discord::__text!(
-                        "bot_status_stopped"
-                    )),
-                    "{reply}"
+                    pages.iter().flat_map(|page| &page.cards).any(|card| {
+                        card.fields[0].value
+                            == minecraft_fishingbot_manager_for_discord::__text!(
+                                "bot_status_stopped"
+                            )
+                    }),
+                    "{pages:?}"
                 );
-                assert!(!reply.contains("crane"), "{reply}");
+                assert!(
+                    pages.iter().all(|page| {
+                        !page.content.contains("crane")
+                            && page
+                                .cards
+                                .iter()
+                                .all(|card| card.title.as_deref() != Some("crane"))
+                    }),
+                    "{pages:?}"
+                );
+                assert!(pages[0].content.contains("Running bots: 1"), "{pages:?}");
                 let counter = std::env::var_os("FISHBOT_SCREEN_COUNTER").unwrap();
                 assert_eq!(
                     std::fs::read_to_string(counter).unwrap(),
@@ -109,12 +133,10 @@ fn screen_queries_login_and_anti_afk() {
                     "{reply}"
                 );
 
-                let status = commands::queries::show_status().unwrap_or_else(|message| message);
-                assert!(
-                    status.contains(minecraft_fishingbot_manager_for_discord::__text!(
-                        "bot_status_joined"
-                    )),
-                    "{status}"
+                let status = commands::queries::show_status().expect("query status");
+                assert_eq!(
+                    status_card(&status, "duck").fields[0].value,
+                    minecraft_fishingbot_manager_for_discord::__text!("bot_status_joined")
                 );
             }
             "start_status_unavailable" | "start_status_timeout" => {
@@ -144,51 +166,38 @@ fn screen_queries_login_and_anti_afk() {
                 std::fs::create_dir_all(&logs_dir).unwrap();
                 let log_path = logs_dir.join("9999-12-31-23-59-59.log");
                 let counter = std::env::var("FISHBOT_SCREEN_COUNTER").unwrap();
-                for (fields, expected_connection, expected_pause, no_rod, bobber, last_fish) in [
+                for (fields, expected_connection, expected_pause, expected_rod) in [
                     (
                         "false true true false 123",
                         minecraft_fishingbot_manager_for_discord::__text!("bot_status_not_joined"),
-                        minecraft_fishingbot_manager_for_discord::__text!("bot_pause_paused"),
-                        "true",
-                        "false",
-                        "123",
+                        "paused",
+                        "unavailable",
                     ),
                     (
                         "true false false true 456",
                         minecraft_fishingbot_manager_for_discord::__text!("bot_status_joined"),
-                        minecraft_fishingbot_manager_for_discord::__text!("bot_pause_unpaused"),
-                        "false",
-                        "true",
-                        "456",
+                        "unpaused",
+                        "available",
                     ),
                 ] {
                     std::fs::write(&log_path, "old log\n").unwrap();
                     std::fs::write(format!("{counter}.state"), fields).unwrap();
-                    let status = commands::queries::show_status().unwrap_or_else(|message| message);
-                    let row = status
-                        .lines()
-                        .find(|line| line.starts_with("- duck |"))
-                        .unwrap();
-                    let columns: Vec<_> = row.split(" | ").collect();
-                    assert_eq!(columns.len(), 7, "{row}");
+                    let status = commands::queries::show_status().expect("query status");
+                    let card = status_card(&status, "duck");
                     assert_eq!(
-                        &columns[1..6],
-                        [
-                            expected_connection,
-                            expected_pause,
-                            no_rod,
-                            bobber,
-                            last_fish
-                        ]
+                        card.fields[..3]
+                            .iter()
+                            .map(|field| field.value.as_str())
+                            .collect::<Vec<_>>(),
+                        [expected_connection, expected_pause, expected_rod]
                     );
+                    assert_eq!(card.fields.len(), 4);
                 }
                 std::fs::write(format!("{counter}.state"), "unavailable").unwrap();
-                let status = commands::queries::show_status().unwrap_or_else(|message| message);
-                assert!(
-                    status.contains(minecraft_fishingbot_manager_for_discord::__text!(
-                        "bot_status_unavailable"
-                    )),
-                    "{status}"
+                let status = commands::queries::show_status().expect("query status");
+                assert_eq!(
+                    status_card(&status, "duck").fields[0].value,
+                    minecraft_fishingbot_manager_for_discord::__text!("bot_status_unavailable")
                 );
                 std::fs::remove_file(log_path).unwrap();
             }
@@ -241,7 +250,7 @@ fn screen_queries_login_and_anti_afk() {
                             "bot_pause_confirmed",
                             "duck"
                         ),
-                        minecraft_fishingbot_manager_for_discord::__text!("bot_pause_paused"),
+                        "paused",
                         minecraft_fishingbot_manager_for_discord::__text!("bot_pause_unpaused"),
                     ),
                     (
@@ -252,7 +261,7 @@ fn screen_queries_login_and_anti_afk() {
                             "bot_unpause_confirmed",
                             "duck"
                         ),
-                        minecraft_fishingbot_manager_for_discord::__text!("bot_pause_unpaused"),
+                        "unpaused",
                         minecraft_fishingbot_manager_for_discord::__text!("bot_pause_paused"),
                     ),
                 ] {
@@ -303,21 +312,22 @@ fn screen_queries_login_and_anti_afk() {
                     );
                     assert_eq!(reply, expected_report);
 
-                    let status = commands::queries::show_status().unwrap_or_else(|message| message);
-                    let duck = status.lines().find(|line| line.contains("duck |")).unwrap();
-                    let owl = status.lines().find(|line| line.contains("owl |")).unwrap();
-                    let raven = status
-                        .lines()
-                        .find(|line| line.contains("raven |"))
-                        .unwrap();
-                    assert!(duck.contains(status_label), "{duck}");
-                    assert!(
-                        owl.contains(minecraft_fishingbot_manager_for_discord::__text!(
+                    let status = commands::queries::show_status().expect("query status");
+                    let duck = status_card(&status, "duck");
+                    let owl = status_card(&status, "owl");
+                    let raven = status_card(&status, "raven");
+                    assert_eq!(duck.fields[1].value, status_label);
+                    assert_eq!(owl.fields[0].value, "status query failed");
+                    assert_eq!(
+                        owl.fields[1].value,
+                        minecraft_fishingbot_manager_for_discord::__text!(
                             "bot_status_field_unknown"
-                        )),
-                        "{owl}"
+                        )
                     );
-                    assert!(raven.contains(other_status), "{raven}");
+                    assert_eq!(
+                        raven.fields[1].value,
+                        if paused { "unpaused" } else { "paused" }
+                    );
                 }
                 let sent = std::fs::read_to_string(&counter).unwrap();
                 for command in ["/pause", "/unpause"] {
@@ -331,26 +341,18 @@ fn screen_queries_login_and_anti_afk() {
                 std::fs::write(format!("{}.duck", counter.to_string_lossy()), "true\n").unwrap();
                 std::fs::write(format!("{}.owl_unavailable", counter.to_string_lossy()), "")
                     .unwrap();
-                let refreshed = commands::queries::show_status().unwrap_or_else(|message| message);
-                let duck = refreshed
-                    .lines()
-                    .find(|line| line.contains("duck |"))
-                    .unwrap();
-                let owl = refreshed
-                    .lines()
-                    .find(|line| line.contains("owl |"))
-                    .unwrap();
-                assert!(
-                    duck.contains(minecraft_fishingbot_manager_for_discord::__text!(
-                        "bot_pause_paused"
-                    )),
-                    "{duck}"
+                let refreshed = commands::queries::show_status().expect("query status");
+                let duck = status_card(&refreshed, "duck");
+                let owl = status_card(&refreshed, "owl");
+                assert_eq!(
+                    duck.fields[1].value,
+                    minecraft_fishingbot_manager_for_discord::__text!("bot_pause_paused")
                 );
-                assert!(
-                    owl.contains(minecraft_fishingbot_manager_for_discord::__text!(
+                assert_eq!(
+                    owl.fields[1].value,
+                    minecraft_fishingbot_manager_for_discord::__text!(
                         "bot_status_field_unavailable"
-                    )),
-                    "{owl}"
+                    )
                 );
                 let paused = commands::control::pause_bots(Some(&["owl"]), ADMIN)
                     .unwrap_or_else(|message| message);
@@ -425,7 +427,7 @@ fn screen_queries_login_and_anti_afk() {
             "failure" => {
                 let expected = "simulated screen query error";
                 let replies = [
-                    commands::queries::show_status().unwrap_or_else(|message| message),
+                    commands::queries::show_status().unwrap_err(),
                     commands::control::start_bots(Some(&["duck"]), ADMIN)
                         .unwrap_or_else(|message| message),
                     commands::control::stop_bots(Some(&["duck"]), ADMIN)

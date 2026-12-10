@@ -21,14 +21,34 @@ pub(crate) struct BotStatus {
     pub(crate) last_fish: i64,
 }
 
-/// Optionally sends a state-changing command, then queries uncached FishingBot status.
+impl BotStatus {
+    fn parse(message: &str) -> Option<Self> {
+        let mut fields = message
+            .strip_prefix(crate::text!("jar_status_marker"))?
+            .split_whitespace();
+        let status = Self {
+            paused: fields.next()?.strip_prefix("paused=")?.parse().ok()?,
+            joined: fields.next()?.strip_prefix("joined=")?.parse().ok()?,
+            no_rod_available: fields
+                .next()?
+                .strip_prefix("no_rod_available=")?
+                .parse()
+                .ok()?,
+            has_bobber: fields.next()?.strip_prefix("has_bobber=")?.parse().ok()?,
+            last_fish: fields.next()?.strip_prefix("last_fish=")?.parse().ok()?,
+        };
+        fields.next().is_none().then_some(status)
+    }
+}
+
+/// Optionally sends a state-changing command, then queries status.
 pub(crate) fn query_bot_status(
     bot: &BotDirEntry,
-    command: Option<&str>,
+    preceding_command: Option<&str>,
 ) -> Result<Option<BotStatus>, String> {
     let name = &bot.bot_name;
     with_bot_command_lock(name, || {
-        if command.is_some()
+        if preceding_command.is_some()
             && !is_bot_screen_running(name)
                 .map_err(|error| crate::text!("bot_line", name, error))?
         {
@@ -37,47 +57,31 @@ pub(crate) fn query_bot_status(
 
         let log_path = latest_log_path(&bot.bot_dir_path)
             .ok_or_else(|| crate::text!("bot_status_log_not_found", name))?;
-        if let Some(command) = command {
-            fs::metadata(&log_path).map_err(|_| crate::text!("bot_status_unreadable_log", name))?;
+        if let Some(command) = preceding_command {
+            fs::metadata(&log_path)
+                .map_err(|error| crate::text!("bot_status_unreadable_log", name, error))?;
             send_command_to_single_bot_unlocked(name, command)?;
         }
 
-        let result = (|| {
-            let previous = fs::metadata(&log_path)
-                .map_err(|_| crate::text!("bot_status_unreadable_log", name))?;
-            send_command_to_single_bot_unlocked(name, "/status")?;
-            wait_for_bot_status(
-                name,
-                &log_path,
-                &previous,
-                config::ManagerConfig::get_or_init()
-                    .constants
-                    .status_timeout,
-            )
-        })();
-        result.map_err(|error| match command {
+        query_bot_status_unlocked(name, &log_path).map_err(|error| match preceding_command {
             Some(command) => crate::text!("bot_status_query_after_command_failed", command, error),
             None => error,
         })
     })
 }
 
-fn parse_bot_status(message: &str) -> Option<BotStatus> {
-    let mut fields = message
-        .strip_prefix(crate::text!("jar_status_marker"))?
-        .split_whitespace();
-    let status = BotStatus {
-        paused: fields.next()?.strip_prefix("paused=")?.parse().ok()?,
-        joined: fields.next()?.strip_prefix("joined=")?.parse().ok()?,
-        no_rod_available: fields
-            .next()?
-            .strip_prefix("no_rod_available=")?
-            .parse()
-            .ok()?,
-        has_bobber: fields.next()?.strip_prefix("has_bobber=")?.parse().ok()?,
-        last_fish: fields.next()?.strip_prefix("last_fish=")?.parse().ok()?,
-    };
-    fields.next().is_none().then_some(status)
+fn query_bot_status_unlocked(bot_name: &str, log_path: &Path) -> Result<Option<BotStatus>, String> {
+    let previous = fs::metadata(log_path)
+        .map_err(|error| crate::text!("bot_status_unreadable_log", bot_name, error))?;
+    send_command_to_single_bot_unlocked(bot_name, "/status")?;
+    wait_for_bot_status(
+        bot_name,
+        log_path,
+        &previous,
+        config::ManagerConfig::get_or_init()
+            .constants
+            .status_timeout,
+    )
 }
 
 fn jar_log_message(line: &str) -> Option<&str> {
@@ -92,11 +96,12 @@ fn wait_for_bot_status(
     previous: &fs::Metadata,
     timeout: Duration,
 ) -> Result<Option<BotStatus>, String> {
+    let constants = &config::ManagerConfig::get_or_init().constants;
     let started = Instant::now();
     let mut last_scan_len = previous.len();
     loop {
         let current = fs::metadata(log_path)
-            .map_err(|_| crate::text!("bot_status_unreadable_log", bot_name))?;
+            .map_err(|error| crate::text!("bot_status_unreadable_log", bot_name, error))?;
         if current.dev() != previous.dev()
             || current.ino() != previous.ino()
             || current.len() < last_scan_len
@@ -106,19 +111,14 @@ fn wait_for_bot_status(
 
         if current.len() > last_scan_len {
             last_scan_len = current.len();
-            let lines = read_last_lines_after(
-                log_path,
-                previous.len(),
-                config::ManagerConfig::get_or_init()
-                    .constants
-                    .status_scan_lines,
-            )
-            .map_err(|message| crate::text!("bot_line", bot_name, message))?;
+            let lines =
+                read_last_lines_after(log_path, previous.len(), constants.status_scan_lines)
+                    .map_err(|message| crate::text!("bot_line", bot_name, message))?;
             for message in lines.iter().rev().filter_map(|line| jar_log_message(line)) {
                 if message == crate::text!("jar_status_unavailable") {
                     return Ok(None);
                 }
-                if let Some(status) = parse_bot_status(message) {
+                if let Some(status) = BotStatus::parse(message) {
                     return Ok(Some(status));
                 }
             }
@@ -128,13 +128,7 @@ fn wait_for_bot_status(
         if remaining.is_zero() {
             return Err(crate::text!("bot_status_query_timeout", bot_name));
         }
-        thread::sleep(
-            remaining.min(
-                config::ManagerConfig::get_or_init()
-                    .constants
-                    .status_poll_interval,
-            ),
-        );
+        thread::sleep(remaining.min(constants.status_poll_interval));
     }
 }
 
@@ -151,7 +145,7 @@ mod tests {
             "{prefix}paused=true joined=false no_rod_available=true has_bobber=false last_fish=1793615750570"
         );
         assert_eq!(
-            parse_bot_status(&message),
+            BotStatus::parse(&message),
             Some(BotStatus {
                 paused: true,
                 joined: false,
@@ -161,9 +155,9 @@ mod tests {
             })
         );
         let negative_timestamp = message.replace("last_fish=1793615750570", "last_fish=-1");
-        assert_eq!(parse_bot_status(&negative_timestamp).unwrap().last_fish, -1);
+        assert_eq!(BotStatus::parse(&negative_timestamp).unwrap().last_fish, -1);
         assert_eq!(
-            parse_bot_status(crate::text!("jar_status_unavailable")),
+            BotStatus::parse(crate::text!("jar_status_unavailable")),
             None
         );
         for invalid in [
@@ -175,7 +169,7 @@ mod tests {
             message.replace("last_fish=1793615750570", "last_fish=9223372036854775808"),
             format!("{message} extra=true"),
         ] {
-            assert_eq!(parse_bot_status(&invalid), None, "{invalid}");
+            assert_eq!(BotStatus::parse(&invalid), None, "{invalid}");
         }
         assert_eq!(
             jar_log_message("[2026] [INFO   ] [CHAT] Fishing status: unavailable"),
@@ -222,6 +216,12 @@ mod tests {
         fs::rename(&path, dir.join("old.log")).unwrap();
         fs::write(&path, old.repeat(2)).unwrap();
         assert!(wait_for_bot_status("duck", &path, &baseline, Duration::ZERO).is_err());
+        fs::remove_file(&path).unwrap();
+        let error = fs::metadata(&path).unwrap_err();
+        assert_eq!(
+            wait_for_bot_status("duck", &path, &baseline, Duration::ZERO).unwrap_err(),
+            crate::text!("bot_status_unreadable_log", "duck", error)
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -33,6 +33,8 @@ pub struct Constants {
     pub max_autocomplete_choices: usize,
     /// Target UTF-16 length for line-by-line report truncation.
     pub max_reply_chars: usize,
+    /// Maximum number of bot status cards per Discord message.
+    pub status_cards_per_page: usize,
     /// UTF-16 length limit for Discord command descriptions.
     pub max_command_description_utf16: usize,
     /// Lines read by `/log` when no count is specified.
@@ -95,8 +97,6 @@ pub struct Constants {
     pub display_timestamp_format: &'static str,
     /// Continuation indentation for multiline process log records.
     pub process_log_continuation_indent: &'static str,
-    /// Field separator for the `/show status` table.
-    pub status_column_separator: &'static str,
 }
 
 pub(super) fn defaults() -> Constants {
@@ -104,6 +104,7 @@ pub(super) fn defaults() -> Constants {
         max_attachment_bytes: 8 * 1024 * 1024,
         max_autocomplete_choices: 25,
         max_reply_chars: 2000,
+        status_cards_per_page: 10,
         max_command_description_utf16: 100,
         default_log_lines: 50,
         bot_name_modal_max_length: 64,
@@ -137,6 +138,5 @@ pub(super) fn defaults() -> Constants {
         process_log_timestamp_format: "%Y-%m-%d %H:%M:%S",
         display_timestamp_format: "%Y-%m-%d %H:%M:%S (UTC%:z)",
         process_log_continuation_indent: "  ",
-        status_column_separator: " | ",
     }
 }

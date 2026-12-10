@@ -16,7 +16,7 @@ pub use show_admins::show_admins;
 pub use show_all_bots::show_all_bots;
 pub use show_bot_config::{FishingbotConfigView, show_bot_config};
 pub use show_my_bots::show_my_bots;
-pub use show_status::show_status;
+pub use show_status::{StatusPage, show_status};
 
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -101,7 +101,52 @@ pub(crate) async fn show(_ctx: Context<'_>) -> Result<(), CommandError> {
 
 #[poise::command(slash_command)]
 pub(crate) async fn status(ctx: Context<'_>) -> Result<(), CommandError> {
-    run_blocking_and_reply(ctx, |_| queries::show_status()).await
+    ctx.defer().await?;
+    let pages = match tokio::task::spawn_blocking(queries::show_status).await? {
+        Ok(pages) => pages,
+        Err(message) => return say_and_log(ctx, message).await,
+    };
+    let total = pages.len();
+    for (index, page) in pages.into_iter().enumerate() {
+        let (reply, log_text) = page.into_reply();
+        let sent = match (index, ctx) {
+            (0, poise::Context::Application(application)) => {
+                let edit =
+                    reply.to_slash_initial_response_edit(serenity::EditInteractionResponse::new());
+                application
+                    .interaction
+                    .edit_response(application.serenity_context(), edit)
+                    .await
+                    .map(|_| ())
+            }
+            _ => ctx.send(reply).await.map(|_| ()),
+        };
+        if let Err(error) = sent {
+            log::error!(
+                "{}",
+                crate::text!(
+                    "status_embed_send_failed_log_message",
+                    index + 1,
+                    total,
+                    error
+                )
+            );
+            let notice = crate::text!("status_embed_send_failed", index, total);
+            if let Err(notice_error) = say_and_log(ctx, notice).await {
+                log::error!(
+                    "{}",
+                    crate::text!("status_embed_send_notice_failed_log_message", notice_error)
+                );
+            }
+            return Err(Box::new(error));
+        }
+        log_reply(
+            ctx.author().id.get(),
+            &ctx.command().qualified_name,
+            &log_text,
+        );
+    }
+    Ok(())
 }
 
 #[poise::command(slash_command)]
