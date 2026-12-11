@@ -33,8 +33,8 @@ All fields except `discord.guild_ids` are required. Missing or unknown fields,in
 * `[ping]`: `default_ping_host` and `default_ping_port` supply omitted `/ping` options;
   `timeout` limits the probe. Explicit hosts must resolve only to public addresses, whereas
   the configured default is trusted. These settings are separate from the FishingBot server.
-* `[log]`: with `debug = false`, application logs use INFO and dependency logs use WARN.
-  With `debug = true`, both use DEBUG.
+* `[log]`: when `debug` is false, application logs use INFO and dependency logs use WARN.
+  When true, both use DEBUG.
 * `[text]`: `help` is the editable text returned by `/help`.
 
 Durations are in seconds; fractional values must be exact multiples of 0.001 seconds. Built-in limits and defaults in `src/runtime/config/constants.rs` require rebuilding to change. 

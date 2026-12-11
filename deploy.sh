@@ -7,7 +7,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 
 # The release workflow checks this against Cargo.toml and the release tag.
-MANAGER_VERSION="0.1.0-preview.1"
+MANAGER_VERSION="0.1.0-preview.2"
 RECOMMENDED_FISHINGBOT_VERSION="v2.13.17"
 MIN_JAVA_VERSION=25
 MIN_SCREEN_VERSION="5.0.0"
