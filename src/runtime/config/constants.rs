@@ -35,6 +35,18 @@ pub struct Constants {
     pub max_reply_chars: usize,
     /// Maximum number of bot status cards per Discord message.
     pub status_cards_per_page: usize,
+    /// Closes a chat window after this much user inactivity.
+    pub livechat_idle_timeout: Duration,
+    /// Maximum lifetime of a private chat window.
+    pub livechat_max_lifetime: Duration,
+    /// Maximum number of chat lines retained in a window.
+    pub livechat_lines: usize,
+    /// Maximum UTF-16 length of a submitted chat message or command.
+    pub livechat_input_length: u16,
+    /// Maximum bytes read per chat-log update and buffered for an unfinished line.
+    pub livechat_read_bytes: usize,
+    /// Marker identifying chat messages in FishingBot logs.
+    pub chat_log_marker: &'static str,
     /// UTF-16 length limit for Discord command descriptions.
     pub max_command_description_utf16: usize,
     /// Lines read by `/log` when no count is specified.
@@ -105,6 +117,12 @@ pub(super) fn defaults() -> Constants {
         max_autocomplete_choices: 25,
         max_reply_chars: 2000,
         status_cards_per_page: 10,
+        livechat_idle_timeout: Duration::from_secs(60),
+        livechat_max_lifetime: Duration::from_secs(600),
+        livechat_lines: 20,
+        livechat_input_length: 256,
+        livechat_read_bytes: 64 * 1024,
+        chat_log_marker: "[CHAT]",
         max_command_description_utf16: 100,
         default_log_lines: 50,
         bot_name_modal_max_length: 64,

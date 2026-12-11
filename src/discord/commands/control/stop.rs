@@ -39,12 +39,14 @@ pub(crate) fn plan_stop_bots(
 
 fn execute(entries: Option<Vec<BotDirEntry>>) -> Result<String, String> {
     let Some(entries) = entries else {
+        super::super::livechat::close_all_livechats();
         let queued_bots: Vec<BotDirEntry> = StartupQueue::get_or_init()?
             .bots_in_queue(&all_bot_dir_entries()?)
             .into_iter()
             .filter_map(|(bot, in_queue)| in_queue.then_some(bot))
             .collect();
-        let mut report = stop_report(stop_all_bot_sessions()?);
+        let outcome = stop_all_bot_sessions()?;
+        let mut report = stop_report(outcome);
         report.set_title(crate::text!("stop_title"));
         report.skipped.extend(
             queued_bots
@@ -53,6 +55,10 @@ fn execute(entries: Option<Vec<BotDirEntry>>) -> Result<String, String> {
         );
         return Ok(report.render());
     };
+
+    for bot in &entries {
+        super::super::livechat::close_livechat(&bot.bot_name);
+    }
 
     let mut missing = Vec::new();
     let mut targets = Vec::new();
@@ -80,7 +86,8 @@ fn execute(entries: Option<Vec<BotDirEntry>>) -> Result<String, String> {
         crate::text::report::Report::new(ManagerConfig::get_or_init().constants.max_reply_chars)
     } else {
         let (running, not_running) = split_bot_entries_by_is_running(&running_targets)?;
-        let mut report = stop_report(stop_bot_sessions(&running)?);
+        let outcome = stop_bot_sessions(&running)?;
+        let mut report = stop_report(outcome);
         for bot in not_running {
             report
                 .failed

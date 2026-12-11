@@ -13,6 +13,7 @@ and creates or validates the FishingBot configuration. Permanent failures exit w
 * `src/discord/bot/`: Discord framework, connection lifecycle, notifications and watchdog.
 * `src/discord/commands.rs`: slash-command declarations and registry.
 * `src/discord/commands/`: account, control and query operations, permissions, registration and replies.
+* `src/discord/commands/livechat.rs` and `livechat/`: private chat interactions, window lifetime management and incremental chat-log reads.
 * `src/runtime/config/`: configuration parsing, validation, constants and embedded templates.
 * `src/runtime/bot_dirs.rs`, `bot_status.rs` and `screen.rs`: bot directories, status queries and sessions.
 * `src/runtime/startup_queue/`: queued launches and verification.

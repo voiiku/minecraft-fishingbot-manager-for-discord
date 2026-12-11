@@ -53,6 +53,11 @@ async fn on_event(
     framework_ctx: poise::FrameworkContext<'_, (), CommandError>,
     event: &serenity::FullEvent,
 ) -> Result<(), CommandError> {
+    crate::discord::commands::reply_to_expired_livechat_interaction(
+        framework_ctx.serenity_context,
+        event,
+    )
+    .await?;
     if !matches!(
         event,
         serenity::FullEvent::Ready { .. } | serenity::FullEvent::Resume { .. }

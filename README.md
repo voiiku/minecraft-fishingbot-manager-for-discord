@@ -2,8 +2,7 @@
 
 > **Third-party project notice**
 >
-> This project is a third-party management tool and is not officially endorsed by FishingBot. FishingBot changes may therefore prevent this project from working correctly.
-> Download the official JAR from the [FishingBot releases](https://github.com/MrKinau/FishingBot/releases).
+> This independent third-party management tool is not officially endorsed by [FishingBot](https://github.com/MrKinau/FishingBot). Changes to FishingBot's behavior may prevent this project from working correctly with the latest version. Download the official JAR from [FishingBot releases](https://github.com/MrKinau/FishingBot/releases).
 
 * **Offline-mode servers and single-player worlds are not yet supported.**
 * **This project currently runs only on 64-bit Linux (x86_64 or aarch64/ARM64).**
@@ -44,10 +43,14 @@ Available to a bot's owner or an administrator:
 * `/log <name> [lines]`: view the latest bot log as a private attachment.
 * `/start`, `/stop`, `/restart`: start, stop or restart named bots.
 * `/pause`, `/unpause`: pause or resume fishing without disconnecting, if the JAR supports it.
-* `/command <name> <command>`: send a FishingBot command or chat message.
+* `/command <name> <command>`: send a Minecraft command or chat message through a running bot.
+* `/livechat <name>`: open a live chat panel for a running bot; send messages or commands.
 
 The `name` option for `/start`, `/stop`, `/restart`, `/pause`, `/unpause` and `/command`
 accepts one or more bot names separated by spaces.
+
+`/command` sends text beginning with `/` as a Minecraft command; other text is sent as chat.
+Commands can come from the Minecraft server or from FishingBot itself, such as `/droprods`, `/stuck` and `/rightclick`.
 
 Available only to administrators:
 
@@ -57,6 +60,8 @@ Available only to administrators:
 * `/anti-afk <on|off>`: start or stop anti-AFK; check its status with `/show status`.
 
 See the [commands](docs/commands.md) for permissions, target selection and replies.
+See the [FishingBot command reference](https://github.com/MrKinau/FishingBot/wiki/commands) for
+commands provided by FishingBot.
 
 ## 4. Project status
 

@@ -121,6 +121,20 @@ fn validate_constants(constants: &Constants) -> Result<(), String> {
         ),
         ("default_log_lines", constants.default_log_lines == 0),
         (
+            "livechat_idle_timeout",
+            constants.livechat_idle_timeout.is_zero(),
+        ),
+        (
+            "livechat_max_lifetime",
+            constants.livechat_max_lifetime.is_zero(),
+        ),
+        ("livechat_lines", constants.livechat_lines == 0),
+        ("livechat_read_bytes", constants.livechat_read_bytes == 0),
+        (
+            "livechat_input_length",
+            constants.livechat_input_length == 0,
+        ),
+        (
             "bot_name_modal_max_length",
             constants.bot_name_modal_max_length == 0,
         ),
@@ -181,6 +195,7 @@ fn validate_constants(constants: &Constants) -> Result<(), String> {
             ConfigRequirement::NonNegativeDuration,
         ));
     }
+    require_non_empty("constants.chat_log_marker", constants.chat_log_marker)?;
     require_non_empty(
         "constants.login_device_code_marker",
         constants.login_device_code_marker,
@@ -684,6 +699,13 @@ mod tests {
                 .contains("constants.login_poll_interval")
         );
         candidate.constants.login_poll_interval = Duration::from_millis(1);
+        candidate.constants.chat_log_marker = "";
+        assert!(
+            validate_constants(&candidate.constants)
+                .unwrap_err()
+                .contains("constants.chat_log_marker")
+        );
+        candidate.constants.chat_log_marker = "[CHAT]";
         candidate.constants.process_log_timestamp_format = "%Q";
         assert!(
             validate_constants(&candidate.constants)

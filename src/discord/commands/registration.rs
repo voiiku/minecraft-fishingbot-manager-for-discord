@@ -97,6 +97,7 @@ fn command_description(path: &str) -> Result<&'static str, String> {
         "bot login" => crate::text!("command_bot_login_description"),
         "token" => crate::text!("command_token_description"),
         "log" => crate::text!("command_log_description"),
+        "livechat" => crate::text!("command_livechat_description"),
         "start" => crate::text!("command_start_description"),
         "stop" => crate::text!("command_stop_description"),
         "restart" => crate::text!("command_restart_description"),

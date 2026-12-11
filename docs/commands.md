@@ -75,6 +75,13 @@ that input reached a session.
 * `/show mybots` lists your bots and their token presence; `/show allbots` lists all bots;
   `/show admins` lists administrators.
 * `/log <name> [lines]` privately attaches the latest filtered log, subject to line and attachment limits.
+* `/livechat <name>` opens a private chat panel for a running bot. The bot's owner or an
+  administrator can open it; only one panel per bot can be active at a time. It displays up to 20 recent chat lines and updates when the local log changes.
+  **Send** submits one chat message or game command. Failures are reported privately; successful
+  submissions are not confirmed and appear only if echoed in the log.
+  **Close** ends the panel. It also closes after 60 seconds without user activity or 10 minutes
+  after opening. Chat traffic does not extend either timeout. Stop commands also close the
+  affected panels.
 
 If a selected log exceeds the attachment limit, its oldest selected lines are omitted.
 An oversized `fishingbot.json` is rejected rather than truncated. 

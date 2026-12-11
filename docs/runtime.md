@@ -31,6 +31,19 @@ Status-based operations require a JAR that supports `/status`, and pause operati
 require `/pause` and `/unpause`. 
 The log filter must retain status responses. Because responses have no request ID, a delayed or externally triggered response can be mistaken for the current query.
 
+The `/livechat` panel watches the bot's log directory for file changes. It reads complete lines
+containing `[CHAT]` and follows the latest log after rotation or restart. Player messages,
+server notices and command replies are displayed; status responses and authentication logs are
+excluded. Lines removed by `keywords.filter_regex` cannot appear in the panel. Only the opener
+can use its controls.
+
+Each panel's reservation and chat history exist only in memory. They are released when the panel
+closes, expires or fails, and interactions from a finished panel cannot control a new one.
+The chat marker, idle timeout, maximum lifetime, history size, input length and read-buffer limit
+are built-in parameters in `src/runtime/config/constants.rs`, not `manager.toml` settings.
+Log updates are event-driven, not polled. Each read processes up to 64 KiB; any remaining data is
+read after the same file-change event.
+
 ## 4. Startup queue and stopping
 
 `/start`, `/startall`, `/restart` and `/restartall` share an in-memory FIFO queue with bounded waiting capacity. `/bot login` bypasses the queue.

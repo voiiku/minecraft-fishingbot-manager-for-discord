@@ -3,6 +3,7 @@
 pub mod accounts;
 mod autocomplete;
 pub mod control;
+mod livechat;
 mod permissions;
 pub mod queries;
 mod registration;
@@ -13,6 +14,7 @@ use poise::serenity_prelude as serenity;
 
 use crate::runtime::config::ManagerConfig;
 pub use control::set_anti_afk;
+pub(crate) use livechat::reply_to_expired_livechat_interaction;
 pub use permissions::begin_command_sync;
 pub use registration::try_register_missing_sync_commands;
 pub use reply::reply_command_failure;
@@ -46,6 +48,7 @@ fn declared_commands() -> Vec<Command> {
         bot(),
         token(),
         log(),
+        livechat(),
         start(),
         stop(),
         restart(),
@@ -315,6 +318,14 @@ pub(crate) async fn log(
     )
     .await?;
     Ok(())
+}
+
+#[poise::command(slash_command)]
+pub(crate) async fn livechat(
+    ctx: ApplicationContext<'_>,
+    #[autocomplete = "autocomplete_running_bot_names"] name: String,
+) -> Result<(), CommandError> {
+    livechat::open(ctx, name).await
 }
 
 #[poise::command(slash_command)]

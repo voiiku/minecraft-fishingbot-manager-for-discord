@@ -143,6 +143,7 @@ This project stores Minecraft login credentials; only log in if you trust the op
 /bot login <name> Sign in with Microsoft; the private reply gives a link and code
 /token <name> Enter a token privately if /bot login fails
 /log <name> [lines] Get a private log attachment (up to the configured limit)
+/livechat <name> Open private live chat (60s idle timeout, 10min maximum)
 
 /start <name> Start a bot
 /stop <name> Stop a bot
