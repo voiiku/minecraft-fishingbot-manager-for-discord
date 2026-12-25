@@ -276,12 +276,20 @@ fn validate_anti_afk(
             ConfigRequirement::GreaterThanZero,
         ));
     }
+    if config.max_concurrent_targets == 0 {
+        return Err(invalid(
+            "anti_afk.max_concurrent_targets",
+            ConfigRequirement::GreaterThanZero,
+        ));
+    }
     config
         .input_pulse_config(screen_prefix, input_delay)
         .map_err(|error| {
             invalid(
                 "anti_afk.command",
-                ConfigRequirement::InputPulseCommand { reason: &error },
+                ConfigRequirement::InputPulseCommand {
+                    reason: &error.to_string(),
+                },
             )
         })?;
     Ok(())
@@ -742,6 +750,7 @@ mod tests {
             ("command", "\"!UNKNOWN!\""),
             ("command", "\"!SHIFT+A!\""),
             ("execution_interval", "0"),
+            ("max_concurrent_targets", "0"),
         ] {
             let modified = set_field(&text, field, value);
             let error = load_text(&modified).expect_err("invalid anti-AFK value must fail");
@@ -749,6 +758,7 @@ mod tests {
         }
 
         let modified = set_field(&text, "command", "\"status!ENTER!\"");
+        let modified = set_field(&modified, "max_concurrent_targets", "3");
         let config = load_text(&modified).expect("valid screen input must be accepted");
         let pulse = config
             .anti_afk
@@ -762,6 +772,7 @@ mod tests {
         assert_eq!(pulse.command, "status!ENTER!");
         assert_eq!(pulse.execution_interval_seconds, 180);
         assert_eq!(pulse.input_delay_seconds, 0.05);
+        assert_eq!(pulse.max_concurrent_targets, 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

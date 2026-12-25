@@ -79,6 +79,8 @@ max_reply_log_lines = 100
 command = "!/!!/!!ENTER!"
 # Seconds between completed input cycles; must be greater than 0.
 execution_interval = 180
+# Maximum screen sessions receiving input at once; 1 sends sequentially.
+max_concurrent_targets = 1
 
 # ------------------------------ FishingBot Startup queue ------------------------------
 # Shared FIFO queue for `/start`, `/startall`, `/restart` and `/restartall`.

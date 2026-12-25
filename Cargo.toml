@@ -16,18 +16,18 @@ name = "minecraft-fishingbot-manager-for-discord"
 path = "src/main.rs"
 
 [dependencies]
-chrono = "0.4.45"
+chrono = "0.4.46"
 craftping = { version = "0.8.0", features = ["async-tokio"] }
 log = "0.4.35"
-notify = "8"
+notify = "9.0.1"
 poise = "0.7.1"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 serenity = "0.12.5"
-sysinfo = "0.40.1"
-tokio = { version = "1.54.1", features = ["full"] }
-toml = "1.1.8"
-input-pulse = "0.1.2"
+sysinfo = "0.40.5"
+tokio = { version = "1.55.0", features = ["full"] }
+toml = "1.2.3"
+input-pulse = "0.2.0"
 
 [build-dependencies]
 toml = "1.1.8"

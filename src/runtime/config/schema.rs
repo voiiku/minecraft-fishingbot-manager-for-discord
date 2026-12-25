@@ -17,6 +17,8 @@ pub struct AntiAfkConfig {
     /// Wait in seconds after each input round; must be greater than zero.
     #[serde(rename = "execution_interval")]
     pub execution_interval_seconds: u64,
+    /// Maximum number of screen sessions receiving input concurrently.
+    pub max_concurrent_targets: usize,
 }
 
 impl AntiAfkConfig {
@@ -25,13 +27,14 @@ impl AntiAfkConfig {
         &self,
         screen_prefix: &str,
         input_delay_seconds: f64,
-    ) -> Result<input_pulse::InputPulseConfig, String> {
+    ) -> Result<input_pulse::InputPulseConfig, input_pulse::InputPulseError> {
         input_pulse::InputPulseConfig::new(
             input_pulse::TargetMode::ScreenSession,
             screen_prefix,
             &self.command,
             self.execution_interval_seconds,
             input_delay_seconds,
+            self.max_concurrent_targets,
         )
     }
 }

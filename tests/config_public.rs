@@ -117,7 +117,7 @@ fn anti_afk_table_and_all_fields_are_required() {
     let error = result.unwrap_err();
     assert!(error.to_string().contains("anti_afk"), "{error}");
 
-    for field in ["command", "execution_interval"] {
+    for field in ["command", "execution_interval", "max_concurrent_targets"] {
         let mut missing_field = example.clone();
         missing_field["anti_afk"]
             .as_table_mut()

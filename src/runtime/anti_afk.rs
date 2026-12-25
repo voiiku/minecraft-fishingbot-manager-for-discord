@@ -94,7 +94,8 @@ mod tests {
             crate::text!("anti_afk_stop_not_running")
         );
         let config =
-            InputPulseConfig::new(TargetMode::ScreenSession, "fb_", "!ENTER!", 180, 0.03).unwrap();
+            InputPulseConfig::new(TargetMode::ScreenSession, "fb_", "!ENTER!", 180, 0.03, 1)
+                .unwrap();
         *ANTI_AFK.lock().unwrap() = Some(InputPulse::new(config).unwrap());
         assert!(!is_anti_afk_running().expect("query inactive worker"));
         assert!(ANTI_AFK.lock().unwrap().is_some(), "query must not collect");
@@ -127,6 +128,7 @@ mod tests {
             "!/!!/!!ENTER!",
             180,
             0.03,
+            1,
         )
         .unwrap();
         for _ in 0..2 {
@@ -160,6 +162,7 @@ mod tests {
             "!ENTER!",
             180,
             0.03,
+            1,
         )
         .unwrap();
         let mut pulse = InputPulse::new(config).unwrap();
