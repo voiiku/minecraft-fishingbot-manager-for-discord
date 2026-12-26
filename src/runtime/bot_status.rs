@@ -1,6 +1,7 @@
 //! Queries complete state through FishingBot's `/status`.
 
 use crate::runtime::bot_dirs::BotDirEntry;
+use crate::runtime::concurrency::{map_bounded, screen_operation_concurrency};
 use crate::runtime::config;
 use crate::runtime::log::{latest_log_path, read_last_lines_after};
 use crate::runtime::screen::{
@@ -39,6 +40,16 @@ impl BotStatus {
         };
         fields.next().is_none().then_some(status)
     }
+}
+
+/// Queries a set of bots concurrently, preserving the input order in the results.
+pub(crate) fn query_bot_statuses(
+    bots: &[&BotDirEntry],
+    preceding_command: Option<&str>,
+) -> Vec<Result<Option<BotStatus>, String>> {
+    map_bounded(bots, screen_operation_concurrency(), |bot| {
+        query_bot_status(bot, preceding_command)
+    })
 }
 
 /// Optionally sends a state-changing command, then queries status.

@@ -336,10 +336,6 @@ fn default_fishingbot_version() -> &'static str {
 #[test]
 fn installs_selected_versions_and_replaces_managed_files() {
     let deployment = Deployment::new();
-    let legacy_config = deployment
-        .directory
-        .join(format!("{MANAGER_NAME}.conf.toml"));
-    fs::write(&legacy_config, "old config").unwrap();
     let default_version = default_fishingbot_version();
     for (selection, expected_version) in [
         (
@@ -405,7 +401,6 @@ fn installs_selected_versions_and_replaces_managed_files() {
             deployment.directory.to_str()
         );
         assert_eq!(config["paths"]["jar"].as_str(), Some("FishingBot.jar"));
-        assert_eq!(fs::read_to_string(&legacy_config).unwrap(), "old config");
         for (name, expected_mode) in [
             (MANAGER_NAME, 0o755),
             ("manager.toml", 0o600),

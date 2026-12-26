@@ -11,7 +11,7 @@ use crate::runtime::screen::{is_bot_screen_running, session_name};
 use super::launch::create_logs_and_launch_bot_session;
 use super::{LaunchEntries, VerifiedStarts};
 use super::{QueuedBot, StartIssue, StartupQueue};
-use crate::runtime::bot_status::query_bot_status;
+use crate::runtime::bot_status::query_bot_statuses;
 use crate::runtime::screen::screen_session_snapshot;
 
 /// Persistent starter-thread entry point; catches panics and restarts after backoff.
@@ -160,11 +160,18 @@ pub(super) fn verify_start_results(
         verify_live_sessions(pending);
     }
 
+    let bots_to_query = launches
+        .iter()
+        .filter_map(|(bot, launch)| launch.is_ok().then_some(bot))
+        .collect::<Vec<_>>();
+    let mut statuses = query_bot_statuses(&bots_to_query, None).into_iter();
     launches
         .into_iter()
         .map(|(bot, launch)| {
             let result = launch.and_then(|()| {
-                query_bot_status(&bot, None)
+                statuses
+                    .next()
+                    .expect("every launched bot must have a status query result")
                     .and_then(|status| {
                         status.ok_or_else(|| {
                             crate::text!("bot_line_with_bot_status_unavailable", bot.bot_name)

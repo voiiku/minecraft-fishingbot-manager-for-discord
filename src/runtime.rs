@@ -3,6 +3,7 @@
 pub(crate) mod anti_afk;
 pub mod bot_dirs;
 pub(crate) mod bot_status;
+pub(crate) mod concurrency;
 pub mod config;
 pub mod log;
 pub(crate) mod screen;

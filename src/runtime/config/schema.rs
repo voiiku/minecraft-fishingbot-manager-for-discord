@@ -170,6 +170,8 @@ pub struct RuntimeConfig {
     pub token_file: String,
     /// Maximum lines returned by `/log`.
     pub max_reply_log_lines: usize,
+    /// Maximum number of bot-target operations running concurrently per batch operation.
+    pub screen_operation_concurrency: usize,
 }
 
 /// Startup queue batch and cooldown settings.

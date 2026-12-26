@@ -1,6 +1,7 @@
 //! Manager shutdown, bot stopping, and verification.
 
 use crate::runtime::bot_dirs::{BotDirEntry, all_bot_dir_entries};
+use crate::runtime::concurrency::{map_bounded, screen_operation_concurrency};
 use crate::runtime::config::ManagerConfig;
 use crate::runtime::screen::{
     force_quit_session, screen_session_snapshot, send_stop_signal_to_session, session_name,
@@ -164,8 +165,11 @@ pub(crate) fn stop_bot_sessions(entries: &[BotDirEntry]) -> Result<StopOutcome, 
         }
     }
 
-    for (_, session) in &targets {
-        if let Err(message) = send_stop_signal_to_session(session) {
+    let signal_results = map_bounded(&targets, screen_operation_concurrency(), |(_, session)| {
+        send_stop_signal_to_session(session)
+    });
+    for result in signal_results {
+        if let Err(message) = result {
             outcome.failure_lines.push(message);
         }
     }
@@ -174,10 +178,17 @@ pub(crate) fn stop_bot_sessions(entries: &[BotDirEntry]) -> Result<StopOutcome, 
     ));
 
     let alive = screen_session_snapshot()?;
-    for (_, session) in &targets {
-        if alive.contains_key(session)
-            && let Err(message) = force_quit_session(session)
-        {
+    let alive_targets = targets
+        .iter()
+        .filter(|(_, session)| alive.contains_key(session))
+        .collect::<Vec<_>>();
+    let quit_results = map_bounded(
+        &alive_targets,
+        screen_operation_concurrency(),
+        |(_, session)| force_quit_session(session),
+    );
+    for result in quit_results {
+        if let Err(message) = result {
             outcome.failure_lines.push(message);
         }
     }

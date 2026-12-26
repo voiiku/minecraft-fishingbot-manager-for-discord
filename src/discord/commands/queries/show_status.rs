@@ -3,7 +3,7 @@ use crate::runtime::config;
 use crate::runtime::{
     anti_afk::is_anti_afk_running,
     bot_dirs::{BotDirEntry, token_ready_bot_dir_entries},
-    bot_status::query_bot_status,
+    bot_status::{BotStatus, query_bot_statuses},
     screen::{ScreenSession, screen_session_snapshot, session_name},
     startup_queue::StartupQueue,
 };
@@ -33,7 +33,11 @@ impl StatusPage {
     }
 }
 
-fn build_bot_status_card(bot: &BotDirEntry, session: &ScreenSession) -> Embed {
+fn build_bot_status_card(
+    bot: &BotDirEntry,
+    session: &ScreenSession,
+    status_result: Option<Result<Option<BotStatus>, String>>,
+) -> Embed {
     let missing_status_values = |reason: &str, field: &str| {
         let mut values: [String; 3] = std::array::from_fn(|_| field.to_string());
         values[0] = reason.to_string();
@@ -45,7 +49,7 @@ fn build_bot_status_card(bot: &BotDirEntry, session: &ScreenSession) -> Embed {
             crate::text!("bot_status_field_unavailable"),
         )
     } else {
-        match query_bot_status(bot, None) {
+        match status_result.expect("live session status must be queried") {
             Ok(Some(status)) => [
                 if status.joined {
                     crate::text!("bot_status_joined")
@@ -215,16 +219,30 @@ pub fn show_status() -> Result<Vec<StatusPage>, String> {
     let active_sessions = screen_session_snapshot()?;
     let token_ready = token_ready_bot_dir_entries()?;
     let mut running_bot_count = 0;
-    let mut cards = Vec::new();
+    let mut active_bots = Vec::new();
+    let mut live_bots = Vec::new();
     for bot in &token_ready {
         let name = session_name(&bot.bot_name)?;
         if let Some(session) = active_sessions.get(&name) {
             if !session.is_dead {
                 running_bot_count += 1;
+                live_bots.push(bot);
             }
-            cards.push(build_bot_status_card(bot, session));
+            active_bots.push((bot, session));
         }
     }
+    let mut statuses = query_bot_statuses(&live_bots, None).into_iter();
+    let cards = active_bots
+        .into_iter()
+        .map(|(bot, session)| {
+            let status = (!session.is_dead).then(|| {
+                statuses
+                    .next()
+                    .expect("every live bot must have a status query result")
+            });
+            build_bot_status_card(bot, session, status)
+        })
+        .collect();
     let queued_names = StartupQueue::get_or_init()?
         .bots_in_queue(&token_ready)
         .into_iter()
@@ -250,7 +268,7 @@ mod tests {
             pid: 0,
             is_dead: true,
         };
-        build_bot_status_card(&bot, &session)
+        build_bot_status_card(&bot, &session, None)
     }
 
     #[test]

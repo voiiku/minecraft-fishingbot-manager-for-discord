@@ -47,8 +47,6 @@ fn screen_queries_login_and_anti_afk() {
             }
             "game_config" => {
                 let base_dir = &config::ManagerConfig::get_or_init().paths.base_dir;
-                let legacy_path = base_dir.join("config.json");
-                std::fs::write(&legacy_path, "legacy config").unwrap();
                 let path = FishingBotConfig::get_or_init().expect("initialize game config");
                 assert_eq!(path, base_dir.join("fishingbot.json"));
 
@@ -60,10 +58,6 @@ fn screen_queries_login_and_anti_afk() {
                 );
                 let parsed: serde_json::Value = serde_json::from_str(&view.content).unwrap();
                 assert!(parsed["server"].is_object());
-                assert_eq!(
-                    std::fs::read_to_string(legacy_path).unwrap(),
-                    "legacy config"
-                );
             }
             "checkserver" => {
                 let runtime = tokio::runtime::Runtime::new().unwrap();

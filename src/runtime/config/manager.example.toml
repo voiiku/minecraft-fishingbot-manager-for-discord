@@ -69,6 +69,8 @@ screen_prefix = "fb1_"
 token_file = "refreshToken"
 # Maximum log lines in the `/log` attachment.
 max_reply_log_lines = 100
+# Maximum independent screen operations running concurrently per bulk operation.
+screen_operation_concurrency = 2
 
 # ------------------------------ Anti-AFK input ------------------------------
 # Targets every screen session whose name contains runtime.screen_prefix.

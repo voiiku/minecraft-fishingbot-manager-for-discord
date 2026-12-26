@@ -6,7 +6,7 @@ use super::resolve_named_bots;
 use crate::runtime::config::ManagerConfig;
 use crate::runtime::{
     bot_dirs::{BotDirEntry, token_ready_bot_dir_entries},
-    bot_status::query_bot_status,
+    bot_status::{BotStatus, query_bot_statuses},
     screen::split_bot_entries_by_is_running,
 };
 use crate::text::report::Report;
@@ -45,7 +45,7 @@ pub(crate) fn execute_paused(
     entries: Option<Vec<BotDirEntry>>,
     paused: bool,
 ) -> Result<String, String> {
-    let entries = match entries {
+    let (entries, mut report) = match entries {
         Some(entries) => {
             let (running, not_running) = split_bot_entries_by_is_running(&entries)?;
             let mut report = Report::new(ManagerConfig::get_or_init().constants.max_reply_chars);
@@ -61,33 +61,24 @@ pub(crate) fn execute_paused(
                     crate::text!("bot_pause_query_unavailable", bot.bot_name, "/unpause")
                 });
             }
-            for bot in &running {
-                match set_fishing_pause(bot, paused) {
-                    Ok(message) => report.succeeded.push(message),
-                    Err(message) => report.failed.push(message),
-                }
-            }
-            report.set_counts(&[
-                (crate::text!("count_running_accounts"), running.len()),
-                (
-                    crate::text!("count_processed_successfully"),
-                    report.succeeded.len(),
-                ),
-                (crate::text!("count_processing_failed"), report.failed.len()),
-            ]);
-            return Ok(report.render());
+            (running, report)
         }
-        None => split_bot_entries_by_is_running(&token_ready_bot_dir_entries()?)?.0,
+        None => {
+            let running = split_bot_entries_by_is_running(&token_ready_bot_dir_entries()?)?.0;
+            (
+                running,
+                Report::new(ManagerConfig::get_or_init().constants.max_reply_chars),
+            )
+        }
     };
 
-    let mut report = Report::new(ManagerConfig::get_or_init().constants.max_reply_chars);
     report.set_title(if paused {
         crate::text!("pause_title")
     } else {
         crate::text!("unpause_title")
     });
-    for bot in &entries {
-        match set_fishing_pause(bot, paused) {
+    for result in set_fishing_pause_batch(&entries, paused) {
+        match result {
             Ok(message) => report.succeeded.push(message),
             Err(message) => report.failed.push(message),
         }
@@ -103,10 +94,24 @@ pub(crate) fn execute_paused(
     Ok(report.render())
 }
 
-fn set_fishing_pause(bot: &BotDirEntry, paused: bool) -> Result<String, String> {
+fn set_fishing_pause_batch(entries: &[BotDirEntry], paused: bool) -> Vec<Result<String, String>> {
+    let command = if paused { "/pause" } else { "/unpause" };
+    let bots = entries.iter().collect::<Vec<_>>();
+    query_bot_statuses(&bots, Some(command))
+        .into_iter()
+        .zip(entries)
+        .map(|(status, bot)| set_fishing_pause(bot, paused, status))
+        .collect()
+}
+
+fn set_fishing_pause(
+    bot: &BotDirEntry,
+    paused: bool,
+    status_result: Result<Option<BotStatus>, String>,
+) -> Result<String, String> {
     let command = if paused { "/pause" } else { "/unpause" };
     let name = &bot.bot_name;
-    let Some(status) = query_bot_status(bot, Some(command))? else {
+    let Some(status) = status_result? else {
         return Err(crate::text!("bot_pause_query_unavailable", name, command));
     };
     match (paused, status.paused) {

@@ -447,6 +447,12 @@ fn validate_runtime(runtime: &RuntimeConfig) -> Result<(), String> {
             ConfigRequirement::GreaterThanZero,
         ));
     }
+    if runtime.screen_operation_concurrency == 0 {
+        return Err(invalid(
+            "runtime.screen_operation_concurrency",
+            ConfigRequirement::GreaterThanZero,
+        ));
+    }
     Ok(())
 }
 
@@ -759,6 +765,7 @@ mod tests {
 
         let modified = set_field(&text, "command", "\"status!ENTER!\"");
         let modified = set_field(&modified, "max_concurrent_targets", "3");
+        let modified = set_field(&modified, "screen_operation_concurrency", "2");
         let config = load_text(&modified).expect("valid screen input must be accepted");
         let pulse = config
             .anti_afk
@@ -773,7 +780,20 @@ mod tests {
         assert_eq!(pulse.execution_interval_seconds, 180);
         assert_eq!(pulse.input_delay_seconds, 0.05);
         assert_eq!(pulse.max_concurrent_targets, 3);
+        assert_eq!(config.runtime.screen_operation_concurrency, 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screen_operation_concurrency_must_be_positive() {
+        let (dir, text) = staged_example("screen-operation-concurrency");
+        let modified = set_field(&text, "screen_operation_concurrency", "0");
+        let error = load_text(&modified).expect_err("zero concurrency must fail");
+        assert!(
+            error.contains("runtime.screen_operation_concurrency"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(dir).expect("remove test directory");
     }
 
     #[test]

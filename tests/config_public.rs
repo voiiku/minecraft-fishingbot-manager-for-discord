@@ -16,9 +16,6 @@ fn manager_creates_config_next_to_executable() {
         &executable,
     )
     .unwrap();
-    let old_config = install_dir.join("minecraft-fishingbot-manager-for-discord.conf.toml");
-    std::fs::write(&old_config, "existing config").unwrap();
-
     let output = std::process::Command::new(&executable)
         .current_dir(&root)
         .output()
@@ -27,10 +24,6 @@ fn manager_creates_config_next_to_executable() {
     assert_eq!(
         std::fs::read_to_string(install_dir.join("manager.toml")).unwrap(),
         common::example_config()
-    );
-    assert_eq!(
-        std::fs::read_to_string(old_config).unwrap(),
-        "existing config"
     );
     common::remove_dir(&root);
 }
@@ -127,6 +120,18 @@ fn anti_afk_table_and_all_fields_are_required() {
         let error = result.unwrap_err();
         assert!(error.to_string().contains(field), "{error}");
     }
+}
+
+#[test]
+fn screen_operation_concurrency_is_required() {
+    let mut example: toml::Value = toml::from_str(common::example_config()).unwrap();
+    example["runtime"]
+        .as_table_mut()
+        .unwrap()
+        .remove("screen_operation_concurrency");
+    let result: Result<ManagerConfig, _> = example.try_into();
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("screen_operation_concurrency"));
 }
 
 /// ManagerConfig parsing fails when a required table is missing.

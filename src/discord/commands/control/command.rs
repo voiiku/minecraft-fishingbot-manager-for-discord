@@ -6,6 +6,7 @@ use super::resolve_named_bots;
 use crate::runtime::config::ManagerConfig;
 use crate::runtime::{
     bot_dirs::{BotDirEntry, token_ready_bot_dir_entries},
+    concurrency::{map_bounded, screen_operation_concurrency},
     screen::send_command_to_single_bot,
     screen::split_bot_entries_by_is_running,
 };
@@ -81,8 +82,11 @@ fn execute(entries: Option<Vec<BotDirEntry>>, command: Option<String>) -> Result
 
     let running_bot_count = bot_names.len();
     let mut succeeded_bot_count = 0usize;
-    for bot_name in bot_names {
-        match send_command_to_single_bot(&bot_name, &bot_command) {
+    let results = map_bounded(&bot_names, screen_operation_concurrency(), |bot_name| {
+        send_command_to_single_bot(bot_name, &bot_command)
+    });
+    for result in results {
+        match result {
             Ok(_) => succeeded_bot_count += 1,
             Err(message) => report.failed.push(message),
         }
