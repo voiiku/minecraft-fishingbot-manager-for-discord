@@ -183,7 +183,10 @@ fn log_verified_start(
     result: &Result<crate::runtime::bot_status::BotStatus, StartIssue>,
 ) {
     match result {
-        Ok(status) => log::info!("{}", super::start_result_line(bot_name, *status)),
+        Ok(status) if status.joined => {
+            log::info!("{}", super::start_result_line(bot_name, *status));
+        }
+        Ok(status) => log::warn!("{}", super::start_result_line(bot_name, *status)),
         Err(StartIssue::Failure(error)) => log::warn!("{error}"),
         Err(StartIssue::AlreadyRunning | StartIssue::Cancelled) => {}
     }

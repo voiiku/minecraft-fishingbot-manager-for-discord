@@ -7,6 +7,18 @@ mod stop;
 mod unpause;
 
 use crate::runtime::bot_dirs::BotDirEntry;
+use crate::runtime::bot_status::BotStatus;
+use crate::runtime::startup_queue::start_result_line;
+use crate::text::report::Report;
+
+fn record_start_status(report: &mut Report, name: &str, status: BotStatus) {
+    let lines = if status.joined {
+        &mut report.succeeded
+    } else {
+        &mut report.failed
+    };
+    lines.push(start_result_line(name, status));
+}
 
 pub(crate) struct PreparedControl {
     pub(crate) notice: String,

@@ -2,6 +2,7 @@
 
 use super::super::permissions::require_admin;
 use super::PreparedControl;
+use super::record_start_status;
 use super::resolve_named_bots;
 use crate::runtime::config::ManagerConfig;
 use crate::runtime::{
@@ -9,7 +10,7 @@ use crate::runtime::{
     bot_status::BotStatus,
     screen::split_bot_entries_by_is_running,
     shutdown::stop_bot_sessions,
-    startup_queue::{StartIssue, StartupQueue, start_result_line},
+    startup_queue::{StartIssue, StartupQueue},
 };
 use crate::text::report::Report;
 
@@ -56,17 +57,11 @@ fn execute(entries: Option<Vec<BotDirEntry>>) -> Result<String, String> {
     let mut report = Report::new(ManagerConfig::get_or_init().constants.max_reply_chars);
     report.set_title(crate::text!("restart_title"));
 
-    if running_entries.is_empty() {
-        if !named {
-            return Ok(crate::text!("restartall_nothing_running").to_string());
-        }
-    } else {
+    if !running_entries.is_empty() {
         let outcome = restart_bot_sessions(&running_entries)?;
-        report.succeeded = outcome
-            .verified
-            .into_iter()
-            .map(|(name, status)| start_result_line(&name, status))
-            .collect();
+        for (name, status) in outcome.verified {
+            record_start_status(&mut report, &name, status);
+        }
         report.skipped = outcome
             .cancelled
             .into_iter()
@@ -97,19 +92,17 @@ fn execute(entries: Option<Vec<BotDirEntry>>) -> Result<String, String> {
         }
     }
 
-    if running_entries.is_empty() && report.failed.is_empty() {
-        return Ok(crate::text!("restartall_nothing_running").to_string());
-    }
-
     let running_count = running_entries.len();
     report.set_counts(&[
         (crate::text!("count_running_accounts"), running_count),
-        (
-            crate::text!("count_restart_verified"),
-            report.succeeded.len(),
-        ),
+        (crate::text!("count_start_verified"), report.succeeded.len()),
         (crate::text!("count_restart_failed"), report.failed.len()),
     ]);
+    if running_entries.is_empty() && report.failed.is_empty() {
+        report
+            .basics
+            .push(crate::text!("restartall_nothing_running").to_string());
+    }
     Ok(report.render())
 }
 

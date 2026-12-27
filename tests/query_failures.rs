@@ -115,16 +115,36 @@ fn screen_queries_login_and_anti_afk() {
             "startall_seconds" => {
                 let reply =
                     commands::control::start_bots(None, ADMIN).unwrap_or_else(|message| message);
+                assert!(reply.contains("Start result:"), "{reply}");
+                assert!(!reply.contains("Start queue:"), "{reply}");
+            }
+            "startall_all_running" => {
+                let reply =
+                    commands::control::start_bots(None, ADMIN).unwrap_or_else(|message| message);
+                assert!(reply.contains("Start result:"), "{reply}");
+                assert!(reply.contains("- joined: 0."), "{reply}");
+                assert!(reply.contains("- skipped (session exists): 2."), "{reply}");
+                assert!(reply.contains("- skipped (no token file): 1."), "{reply}");
                 assert!(
-                    reply.contains(
-                        "1 seconds between bots in a batch, 0.001 seconds between batches"
-                    ),
+                    reply.contains("All bots with tokens already have sessions."),
                     "{reply}"
                 );
+            }
+            "restartall_empty" => {
+                let reply =
+                    commands::control::restart_bots(None, ADMIN).unwrap_or_else(|message| message);
+                assert!(reply.contains("Restart result:"), "{reply}");
+                assert!(reply.contains("- target bots: 0."), "{reply}");
+                assert!(reply.contains("- joined: 0."), "{reply}");
+                assert!(reply.contains("- restart issues: 0."), "{reply}");
+                assert!(reply.contains("No bots are running."), "{reply}");
             }
             "start_and_status_online" => {
                 let reply = commands::control::start_bots(Some(&["duck"]), ADMIN)
                     .unwrap_or_else(|message| message);
+                assert!(reply.contains("- joined: 1."), "{reply}");
+                assert!(reply.contains("[Completed]:"), "{reply}");
+                assert!(!reply.contains("[Issues]:"), "{reply}");
                 assert!(
                     reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
                         "start_join_confirmed",
@@ -139,12 +159,29 @@ fn screen_queries_login_and_anti_afk() {
                     minecraft_fishingbot_manager_for_discord::__text!("bot_status_joined")
                 );
             }
+            "start_not_joined" => {
+                let reply = commands::control::start_bots(Some(&["duck"]), ADMIN)
+                    .unwrap_or_else(|message| message);
+                assert!(reply.contains("- joined: 0."), "{reply}");
+                assert!(reply.contains("- start issues: 1."), "{reply}");
+                assert!(reply.contains("[Issues]:"), "{reply}");
+                assert!(!reply.contains("[Completed]:"), "{reply}");
+                assert!(
+                    reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
+                        "start_not_joined",
+                        "duck"
+                    )),
+                    "{reply}"
+                );
+            }
             "start_status_unavailable" | "start_status_timeout" => {
                 let reply = commands::control::start_bots(Some(&["duck"]), ADMIN)
                     .unwrap_or_else(|message| message);
                 let expected = if mode == "start_status_unavailable" {
-                    minecraft_fishingbot_manager_for_discord::__text!("bot_status_unavailable")
-                        .to_string()
+                    minecraft_fishingbot_manager_for_discord::__text!(
+                        "bot_line_with_bot_status_unavailable",
+                        "duck"
+                    )
                 } else {
                     minecraft_fishingbot_manager_for_discord::__text!(
                         "bot_status_query_timeout",
@@ -152,6 +189,11 @@ fn screen_queries_login_and_anti_afk() {
                     )
                 };
                 assert!(reply.contains(&expected), "{reply}");
+                assert!(reply.contains("status unconfirmed"), "{reply}");
+                assert!(reply.contains("- joined: 0."), "{reply}");
+                assert!(reply.contains("- start issues: 1."), "{reply}");
+                assert!(reply.contains("[Issues]:"), "{reply}");
+                assert!(!reply.contains("[Completed]:"), "{reply}");
                 let counter = std::env::var("FISHBOT_SCREEN_COUNTER").unwrap();
                 assert!(std::path::Path::new(&format!("{counter}.launched")).exists());
                 assert!(!std::path::Path::new(&format!("{counter}.stopping")).exists());
@@ -271,10 +313,8 @@ fn screen_queries_login_and_anti_afk() {
                         commands::control::unpause_bots(None, ADMIN)
                             .unwrap_or_else(|message| message)
                     };
-                    let timeout = minecraft_fishingbot_manager_for_discord::__text!(
-                        "bot_status_query_after_command_failed_with_bot_status_query_timeout",
-                        command,
-                        "owl"
+                    let timeout = format!(
+                        "Command {command} sent; status query failed: Bot 'owl': status query timed out without a valid response; status unconfirmed"
                     );
                     let missing_log = minecraft_fishingbot_manager_for_discord::__text!(
                         "bot_status_log_not_found",
@@ -284,24 +324,12 @@ fn screen_queries_login_and_anti_afk() {
                         "send_command_failed_without_reason",
                         "goose"
                     );
-                    let superseded = minecraft_fishingbot_manager_for_discord::__text!(
-                        "bot_line_with_bot_pause_status_mismatch",
-                        "raven",
-                        command,
-                        other_status
+                    let superseded = format!(
+                        "Bot raven: Sent {command}, but the latest status is {other_status}"
                     );
-                    let running_count = minecraft_fishingbot_manager_for_discord::__text!(
-                        "count_running_accounts_with_count_line",
-                        5
-                    );
-                    let completed_count = minecraft_fishingbot_manager_for_discord::__text!(
-                        "count_processed_successfully_with_count_line",
-                        1
-                    );
-                    let failed_count = minecraft_fishingbot_manager_for_discord::__text!(
-                        "count_processing_failed_with_count_line",
-                        4
-                    );
+                    let running_count = "target bots: 5.";
+                    let completed_count = "completed: 1.";
+                    let failed_count = "processing issues: 4.";
                     let expected_report = format!(
                         "{title}:\n=======================\n- {}\n- {}\n- {}\n\n{}:\n- {confirmed}\n\n{}:\n- {missing_log}\n- {send_failed}\n- {timeout}\n- {superseded}",
                         running_count,
@@ -392,32 +420,14 @@ fn screen_queries_login_and_anti_afk() {
                     commands::control::pause_bots(None, ADMIN).unwrap_or_else(|message| message),
                     commands::control::unpause_bots(None, ADMIN).unwrap_or_else(|message| message),
                 ] {
-                    assert!(
-                        reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
-                            "count_running_accounts_with_count_line",
-                            0
-                        )),
-                        "{reply}"
-                    );
-                    assert!(
-                        reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
-                            "count_processing_failed_with_count_line",
-                            0
-                        )),
-                        "{reply}"
-                    );
+                    assert!(reply.contains("target bots: 0."), "{reply}");
+                    assert!(reply.contains("processing issues: 0."), "{reply}");
                 }
             }
             "pauseall_recheck_error" => {
                 let reply =
                     commands::control::pause_bots(None, ADMIN).unwrap_or_else(|message| message);
-                assert!(
-                    reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
-                        "count_running_accounts_with_count_line",
-                        1
-                    )),
-                    "{reply}"
-                );
+                assert!(reply.contains("target bots: 1."), "{reply}");
                 let line = reply
                     .lines()
                     .find(|line| line.contains("simulated recheck error"))
@@ -535,20 +545,8 @@ fn screen_queries_login_and_anti_afk() {
             "restartall_already_running" => {
                 let reply =
                     commands::control::restart_bots(None, ADMIN).unwrap_or_else(|message| message);
-                assert!(
-                    reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
-                        "count_restart_verified_with_count_line",
-                        0
-                    )),
-                    "{reply}"
-                );
-                assert!(
-                    reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
-                        "count_restart_failed_with_count_line",
-                        1
-                    )),
-                    "{reply}"
-                );
+                assert!(reply.contains("joined: 0."), "{reply}");
+                assert!(reply.contains("restart issues: 1."), "{reply}");
                 assert!(
                     reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
                         "startall_skipped_running",
@@ -578,6 +576,16 @@ fn screen_queries_login_and_anti_afk() {
                     minecraft_fishingbot_manager_for_discord::__text!("start_not_joined", "duck")
                 };
                 assert!(reply.contains(&expected), "{reply}");
+                assert!(
+                    reply.contains(&format!("- joined: {}.", usize::from(confirmed))),
+                    "{reply}"
+                );
+                assert!(
+                    reply.contains(&format!("- restart issues: {}.", usize::from(!confirmed))),
+                    "{reply}"
+                );
+                assert_eq!(reply.contains("[Completed]:"), confirmed, "{reply}");
+                assert_eq!(reply.contains("[Issues]:"), !confirmed, "{reply}");
                 let counter = std::env::var("FISHBOT_SCREEN_COUNTER").unwrap();
                 assert!(std::path::Path::new(&format!("{counter}.stopping")).exists());
                 assert!(std::path::Path::new(&format!("{counter}.launched")).exists());
@@ -605,13 +613,7 @@ fn screen_queries_login_and_anti_afk() {
                         )),
                         "{reply}"
                     );
-                    assert!(
-                        reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
-                            "count_restart_failed_with_count_line",
-                            1
-                        )),
-                        "{reply}"
-                    );
+                    assert!(reply.contains("restart issues: 1."), "{reply}");
                 }
                 let counter = std::env::var("FISHBOT_SCREEN_COUNTER").unwrap();
                 assert!(std::path::Path::new(&format!("{counter}.launched")).exists());
@@ -722,13 +724,9 @@ fn screen_queries_login_and_anti_afk() {
                 for caller in [OWNER, ADMIN] {
                     let reply = commands::control::start_bots(Some(&["owl"]), caller)
                         .unwrap_or_else(|message| message);
-                    assert!(
-                        reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
-                            "startall_no_valid_accounts_with_missing",
-                            1
-                        )),
-                        "{reply}"
-                    );
+                    assert!(reply.contains("Start result:"), "{reply}");
+                    assert!(reply.contains("- skipped (no token file): 1."), "{reply}");
+                    assert!(reply.contains("No bots can be started."), "{reply}");
                     assert_eq!(
                         commands::accounts::delete_bot("owl", caller)
                             .unwrap_or_else(|message| message),
@@ -828,6 +826,12 @@ case "$FISHBOT_QUERY_FAILURE_TEST_CHILD" in
     printf x >> "$FISHBOT_SCREEN_COUNTER"
     printf 'There are screens on:\n\t123.lookup_duck\t(Detached)\n\t456.lookup_goose\t(Dead ???)\n\t789.lookup_crane\t(Detached)\n'
     exit 0 ;;
+  startall_all_running)
+    printf 'There are screens on:\n\t123.lookup_duck\t(Detached)\n\t456.lookup_goose\t(Detached)\n'
+    exit 0 ;;
+  restartall_empty)
+    printf 'No Sockets found in /tmp/test.\n'
+    exit 1 ;;
   startall_seconds)
     if [ "$1" = "-dmS" ]; then
       : > "$FISHBOT_SCREEN_COUNTER.launched"
@@ -838,7 +842,7 @@ case "$FISHBOT_QUERY_FAILURE_TEST_CHILD" in
       printf '\t123.lookup_duck\t(Detached)\n'
     fi
     exit 0 ;;
-  start_and_status_online|start_status_unavailable|start_status_timeout)
+  start_and_status_online|start_not_joined|start_status_unavailable|start_status_timeout)
     if [ "$1" = "-dmS" ]; then
       for file in "$FISHBOT_BOT_PATH"/logs/*.log; do
         printf 'Welcome to the xxx server\n' >> "$file"
@@ -852,6 +856,7 @@ case "$FISHBOT_QUERY_FAILURE_TEST_CHILD" in
         case "$FISHBOT_QUERY_FAILURE_TEST_CHILD" in
           start_status_unavailable) printf '[2026] [INFO   ] Fishing status: unavailable\n' >> "$file" ;;
           start_status_timeout) : ;;
+          start_not_joined) printf '[2026] [INFO   ] Fishing status: paused=false joined=false no_rod_available=false has_bobber=false last_fish=0\n' >> "$file" ;;
           *) printf '[2026] [INFO   ] Fishing status: paused=false joined=true no_rod_available=false has_bobber=true last_fish=42\n' >> "$file" ;;
         esac
       done
@@ -1129,7 +1134,10 @@ esac
         "checkserver",
         "status",
         "startall_seconds",
+        "startall_all_running",
+        "restartall_empty",
         "start_and_status_online",
+        "start_not_joined",
         "start_status_unavailable",
         "start_status_timeout",
         "status_transitions",

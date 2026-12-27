@@ -45,11 +45,14 @@ fn example_help_fits_and_includes_batch_commands() {
 
     let catalog: toml::Table =
         toml::from_str(include_str!("../src/text/languages/en_us.toml")).unwrap();
+    let content = catalog["report_content"]
+        .as_str()
+        .unwrap()
+        .replace("{0}", &config.text.help);
     let reply = format!(
-        "{}:\n=======================\n\n{}:\n{}",
+        "{}:\n=======================\n\n{}",
         catalog["help_title"].as_str().unwrap(),
-        catalog["report_content_label"].as_str().unwrap(),
-        config.text.help
+        content
     );
     assert!(
         reply.encode_utf16().count() <= config.constants.max_reply_chars,

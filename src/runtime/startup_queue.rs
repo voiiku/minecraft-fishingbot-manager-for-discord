@@ -239,11 +239,6 @@ impl StartupQueue {
         self.max_batch_size
     }
 
-    /// Login interval between adjacent bots within a batch.
-    pub(crate) fn bot_login_interval(&self) -> Duration {
-        self.bot_login_interval
-    }
-
     /// Calculates the result timeout from a full queue's worst-case duration and margin.
     pub(crate) fn result_timeout(&self) -> Duration {
         self.slowest_start_duration(self.max_pending_requests)
@@ -316,11 +311,6 @@ impl StartupQueue {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Inter-batch interval reported by `/startall`.
-    pub(crate) fn batch_login_interval(&self) -> Duration {
-        self.batch_login_interval
-    }
-
     /// Test constructor with explicit values and the same runtime state as [`Self::get_or_init`].
     #[cfg(test)]
     pub(super) fn new_for_test(
@@ -351,22 +341,6 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::thread;
-
-    /// Reported queue pacing must match the configured batch size and intervals.
-    #[test]
-    fn the_queue_reports_the_configured_values() {
-        let queue = StartupQueue::new_for_test(
-            4,
-            Duration::from_secs(15),
-            Duration::from_secs(45),
-            Duration::from_millis(300),
-            32,
-        );
-
-        assert_eq!(queue.max_batch_size(), 4);
-        assert_eq!(queue.bot_login_interval(), Duration::from_secs(15));
-        assert_eq!(queue.batch_login_interval(), Duration::from_secs(45));
-    }
 
     /// The result timeout is twice the slowest full-queue start and is not configured separately.
     #[test]

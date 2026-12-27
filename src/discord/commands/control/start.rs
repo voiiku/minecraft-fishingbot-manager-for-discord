@@ -2,6 +2,7 @@
 
 use super::super::permissions::require_admin;
 use super::PreparedControl;
+use super::record_start_status;
 use super::resolve_named_bots;
 #[cfg(test)]
 use crate::runtime::bot_status::BotStatus;
@@ -9,7 +10,7 @@ use crate::runtime::config::ManagerConfig;
 use crate::runtime::{
     bot_dirs::{BotDirEntry, BotTokenStatus, all_bot_dir_entries},
     screen::split_bot_entries_by_is_running,
-    startup_queue::{StartIssue, StartupQueue, VerifiedStarts, start_result_line},
+    startup_queue::{StartIssue, StartupQueue, VerifiedStarts},
 };
 use crate::text::report::Report;
 use std::time::Duration;
@@ -31,14 +32,29 @@ pub(crate) fn plan_start_bots(
         }
     };
     let candidates = classify_start_candidates(entries)?;
-    let notice = match names {
+    let mut notice = match names {
         Some([name]) => {
             let command_tag = format!("/start {name}");
             crate::text!("command_start_queued_notice", command_tag)
         }
-        _ => start_all_notice(candidates.to_start.len())?,
+        _ if !candidates.to_start.is_empty() => start_all_notice(candidates.to_start.len())?,
+        _ => crate::text!("command_start_queued_notice", "/startall"),
     };
+    if !candidates.to_start.is_empty() {
+        let queue = &ManagerConfig::get_or_init().startup_queue;
+        notice.push('\n');
+        notice.push_str(&start_queue_summary(queue));
+    }
     Ok(PreparedControl::new(notice, move || execute(candidates)))
+}
+
+fn start_queue_summary(queue: &crate::runtime::config::StartupQueueConfig) -> String {
+    crate::text!(
+        "command_start_queue_summary",
+        queue.max_batch_size,
+        crate::runtime::format_seconds(Duration::from_millis(queue.bot_login_interval_ms)),
+        crate::runtime::format_seconds(Duration::from_millis(queue.batch_login_interval_ms))
+    )
 }
 
 fn execute(candidates: StartCandidates) -> Result<String, String> {
@@ -61,28 +77,22 @@ fn execute(candidates: StartCandidates) -> Result<String, String> {
         to_start = not_running;
     }
 
-    let token_ready_bot_count = to_start.len() + already_running;
-    if token_ready_bot_count == 0 {
-        return Ok(if missing_token == 0 {
-            crate::text!("startall_no_valid_accounts").to_string()
-        } else {
-            crate::text!("startall_no_valid_accounts_with_missing", missing_token)
-        });
-    }
     if to_start.is_empty() {
-        return Ok(crate::text!("startall_all_running").to_string());
+        let mut report = start_report(Vec::new(), already_running, missing_token);
+        report.basics.push(
+            if already_running == 0 {
+                crate::text!("startall_no_valid_accounts")
+            } else {
+                crate::text!("startall_all_running")
+            }
+            .to_string(),
+        );
+        return Ok(report.render());
     }
 
     let queue = StartupQueue::get_or_init()?;
     let results = queue.start_bots(&to_start);
-    let mut report = start_report(results, already_running, missing_token);
-    report.basics.push(crate::text!(
-        "command_start_queue_summary",
-        queue.max_batch_size(),
-        crate::runtime::format_seconds(queue.bot_login_interval()),
-        crate::runtime::format_seconds(queue.batch_login_interval())
-    ));
-    Ok(report.render())
+    Ok(start_report(results, already_running, missing_token).render())
 }
 
 fn start_report(
@@ -96,7 +106,7 @@ fn start_report(
     let mut cancelled = 0;
     for (name, result) in results {
         match result {
-            Ok(status) => report.succeeded.push(start_result_line(&name, status)),
+            Ok(status) => record_start_status(&mut report, &name, status),
             Err(StartIssue::AlreadyRunning) => already_running += 1,
             Err(StartIssue::Cancelled) => cancelled += 1,
             Err(StartIssue::Failure(error)) => report.failed.push(error),
@@ -201,22 +211,72 @@ mod tests {
         );
         assert_eq!(
             report.succeeded,
+            [crate::text!("start_join_confirmed", "goose")]
+        );
+        assert_eq!(
+            report.failed,
             [
-                crate::text!("start_join_confirmed", "goose"),
-                crate::text!("start_not_joined", "duck")
+                crate::text!("start_not_joined", "duck"),
+                "test error".into()
             ]
         );
-        assert_eq!(report.failed, ["test error"]);
         assert_eq!(
             report.basics,
             [
-                crate::text!("count_valid_accounts_with_count_line", 7),
-                crate::text!("count_start_verified_with_count_line", 2),
-                crate::text!("count_skipped_running_with_count_line", 3),
-                crate::text!("count_skipped_missing_token_with_count_line", 1),
-                crate::text!("count_start_cancelled_with_count_line", 1),
-                crate::text!("count_start_failed_with_count_line", 1),
+                "tokens configured: 7.",
+                "joined: 1.",
+                "skipped (session exists): 3.",
+                "skipped (no token file): 1.",
+                "cancelled: 1.",
+                "start issues: 2.",
             ]
+        );
+    }
+
+    #[test]
+    fn empty_start_results_keep_counts_and_explain_why() {
+        crate::runtime::config::load_test_config();
+        for (running, missing, explanation) in [
+            (0, 0, "No bots can be started."),
+            (0, 2, "No bots can be started."),
+            (3, 2, "All bots with tokens already have sessions."),
+        ] {
+            let reply = execute(StartCandidates {
+                to_start: Vec::new(),
+                already_running: running,
+                missing_token: missing,
+            })
+            .unwrap();
+            assert!(reply.contains("Start result:"), "{reply}");
+            assert!(
+                reply.contains(&format!("tokens configured: {running}.")),
+                "{reply}"
+            );
+            assert!(
+                reply.contains(&format!("skipped (session exists): {running}.")),
+                "{reply}"
+            );
+            assert!(
+                reply.contains(&format!("skipped (no token file): {missing}.")),
+                "{reply}"
+            );
+            assert!(reply.contains(explanation), "{reply}");
+            assert!(!reply.contains("Start queue:"), "{reply}");
+        }
+    }
+
+    #[test]
+    fn queue_notice_formats_batch_settings() {
+        crate::runtime::config::load_test_config();
+        let queue = crate::runtime::config::StartupQueueConfig {
+            max_batch_size: 2,
+            bot_login_interval_ms: 1500,
+            batch_login_interval_ms: 1,
+            max_pending_requests: 32,
+        };
+        assert_eq!(
+            start_queue_summary(&queue),
+            "Start queue: up to 2 per batch, 1.5 seconds between bots in a batch, 0.001 seconds between batches"
         );
     }
 
