@@ -188,7 +188,7 @@ fn placeholder_count(template: &str, language: &str, key: &str) -> usize {
 
 fn generate_macro(languages: &[RegisteredLanguage], default: &RegisteredLanguage) -> String {
     let language_type = generate_language_type(languages);
-    let mut generated = String::from("macro_rules! text {\n");
+    let mut generated = String::from("#[macro_export]\nmacro_rules! __text {\n");
     for (key, default_template) in &default.translations {
         let placeholder_count = placeholder_count(default_template, default.config_name, key);
         generated.push_str("    (\"");
@@ -225,12 +225,7 @@ fn generate_macro(languages: &[RegisteredLanguage], default: &RegisteredLanguage
         generated.push_str("        }\n    }};\n");
     }
     generated.push_str("}\n");
-    let exported = generated.replacen(
-        "macro_rules! text",
-        "#[macro_export]\nmacro_rules! __text",
-        1,
-    );
-    format!("{language_type}{generated}{exported}")
+    format!("{language_type}{generated}")
 }
 
 fn generate_language_type(languages: &[RegisteredLanguage]) -> String {

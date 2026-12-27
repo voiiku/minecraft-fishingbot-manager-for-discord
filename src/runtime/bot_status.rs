@@ -185,11 +185,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bot.log");
         let old = format!(
-            "[2026] [INFO   ] {}\n",
-            crate::text!(
-                "jar_status",
-                "paused=true joined=true no_rod_available=false has_bobber=false last_fish=0"
-            )
+            "[2026] [INFO   ] {}paused=true joined=true no_rod_available=false has_bobber=false last_fish=0\n",
+            crate::text!("jar_status_marker")
         );
         fs::write(&path, &old).unwrap();
         let baseline = fs::metadata(&path).unwrap();
@@ -236,8 +233,8 @@ mod tests {
         let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
         write!(
             writer,
-            "[2026] [INFO   ] {}",
-            crate::text!("jar_status", "paused=false joined=false ")
+            "[2026] [INFO   ] {}paused=false joined=false ",
+            crate::text!("jar_status_marker")
         )
         .unwrap();
         thread::scope(|scope| {

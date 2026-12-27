@@ -11,6 +11,24 @@ use minecraft_fishingbot_manager_for_discord::runtime::{
 };
 
 #[test]
+fn exported_text_macro_evaluates_arguments_once() {
+    if !common::in_configured_child("exported_text_macro_evaluates_arguments_once") {
+        return;
+    }
+
+    let calls = std::cell::Cell::new(0);
+    let text = minecraft_fishingbot_manager_for_discord::__text!("bot_start_already_queued", {
+        calls.set(calls.get() + 1);
+        "duck"
+    });
+    assert_eq!(
+        text,
+        "Error: bot 'duck' is already in the start queue; no need to start it again."
+    );
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
 fn bot_names_are_normalized_and_accept_supported_characters() {
     for (input, expected) in [("  Duck_02 ", "duck_02"), ("duck-02_x", "duck-02_x")] {
         assert_eq!(input.to_clean_bot_name(), Ok(expected.to_string()));

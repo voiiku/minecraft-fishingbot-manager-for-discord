@@ -25,6 +25,8 @@ mod text_build {
         let languages = [english, other];
         validate_languages(&languages);
         let generated = generate_macro(&languages, &languages[0]);
+        assert_eq!(generated.matches("macro_rules!").count(), 1);
+        assert!(generated.contains("#[macro_export]\nmacro_rules! __text"));
         assert!(generated.contains("SupportedLanguage::Other => format!(\"Welcome {0}\""));
         assert!(generated.contains("SupportedLanguage::Other => \"Goodbye\""));
     }

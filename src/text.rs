@@ -3,7 +3,7 @@
 pub mod report;
 
 include!(concat!(env!("OUT_DIR"), "/text_macro.rs"));
-pub(crate) use text;
+pub(crate) use __text as text;
 
 #[cfg(test)]
 mod tests {

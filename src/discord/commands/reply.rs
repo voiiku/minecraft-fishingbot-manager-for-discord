@@ -100,11 +100,9 @@ mod tests {
     fn reply_log_starts_body_on_next_line_without_changing_it() {
         crate::runtime::config::load_test_config();
         let reply = "first line\n  indented second line\n";
-        let metadata = crate::text!("command_replied_metadata", "show", 42);
-
         assert_eq!(
             reply_log_message(42, "show", reply),
-            format!("{metadata}\n{reply}")
+            format!("replied to /show (caller 42):\n{reply}")
         );
     }
 }
