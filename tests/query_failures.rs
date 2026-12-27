@@ -418,6 +418,27 @@ fn screen_queries_login_and_anti_afk() {
                     .expect("recheck error must be reported");
                 assert!(line.starts_with("- Bot duck:"), "{line}");
             }
+            "pauseall_recheck_stopped" => {
+                let log_path = config::ManagerConfig::get_or_init()
+                    .paths
+                    .bots_dir
+                    .join(ADMIN.to_string())
+                    .join("duck/logs/9999-12-31-23-59-59.log");
+                std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+                std::fs::write(&log_path, "initial\n").unwrap();
+                let reply =
+                    commands::control::pause_bots(None, ADMIN).unwrap_or_else(|message| message);
+                assert!(
+                    reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
+                        "bot_command_not_running",
+                        "duck"
+                    )),
+                    "{reply}"
+                );
+                let counter = std::env::var("FISHBOT_SCREEN_COUNTER").unwrap();
+                assert!(!std::path::Path::new(&format!("{counter}.sent")).exists());
+                std::fs::remove_file(log_path).unwrap();
+            }
             "failure" => {
                 let expected = "simulated screen query error";
                 let replies = [
@@ -502,6 +523,23 @@ fn screen_queries_login_and_anti_afk() {
                 let reply = commands::control::stop_bots(Some(&["duck"]), ADMIN)
                     .unwrap_or_else(|message| message);
                 assert!(reply.contains("stop screen error"), "{reply}");
+            }
+            "stop_parallel_stages" => {
+                let reply = commands::control::stop_bots(Some(&["duck", "goose", "crane"]), ADMIN)
+                    .unwrap_or_else(|message| message);
+                assert!(
+                    reply.contains(&minecraft_fishingbot_manager_for_discord::__text!(
+                        "count_line",
+                        minecraft_fishingbot_manager_for_discord::__text!("count_stopped"),
+                        3
+                    )),
+                    "{reply}"
+                );
+                let counter = std::env::var("FISHBOT_SCREEN_COUNTER").unwrap();
+                for name in ["duck", "goose"] {
+                    assert!(std::path::Path::new(&format!("{counter}.quit_{name}_done")).exists());
+                }
+                assert!(!std::path::Path::new(&format!("{counter}.unexpected_quit")).exists());
             }
             "restart_failure" => {
                 let reply = commands::control::restart_bots(Some(&["duck"]), ADMIN)
@@ -790,6 +828,7 @@ fn screen_queries_login_and_anti_afk() {
     let mut value: toml::Value = toml::from_str(common::example_config()).unwrap();
     value["paths"]["base_dir"] = toml::Value::String(data.to_str().unwrap().to_string());
     value["runtime"]["screen_prefix"] = toml::Value::String("lookup_".to_string());
+    value["runtime"]["screen_operation_concurrency"] = toml::Value::Integer(2);
     value["startup_queue"]["bot_login_interval"] = toml::Value::Integer(1);
     for (table, field) in [
         ("startup_queue", "batch_login_interval"),
@@ -811,6 +850,14 @@ fn screen_queries_login_and_anti_afk() {
     std::fs::write(
         &screen,
         r#"#!/bin/sh
+wait_for_file() {
+  attempts=0
+  while [ ! -f "$1" ] && [ "$attempts" -lt 100 ]; do
+    /bin/sleep 0.02
+    attempts=$((attempts + 1))
+  done
+  [ -f "$1" ]
+}
 case "$FISHBOT_QUERY_FAILURE_TEST_CHILD" in
   status)
     if [ "$1" = "-S" ]; then
@@ -923,6 +970,19 @@ case "$FISHBOT_QUERY_FAILURE_TEST_CHILD" in
     : > "$FISHBOT_SCREEN_COUNTER"
     printf 'There is a screen on:\n\t123.lookup_duck\t(Detached)\n'
     exit 0 ;;
+  pauseall_recheck_stopped)
+    if [ "$1" = "-S" ]; then
+      : > "$FISHBOT_SCREEN_COUNTER.sent"
+      exit 0
+    fi
+    if [ "$1" != "-list" ]; then exit 2; fi
+    if [ -f "$FISHBOT_SCREEN_COUNTER" ]; then
+      printf 'No Sockets found in /tmp/test.\n'
+      exit 1
+    fi
+    : > "$FISHBOT_SCREEN_COUNTER"
+    printf 'There is a screen on:\n\t123.lookup_duck\t(Detached)\n'
+    exit 0 ;;
   routing_permissions)
     printf x >> "$FISHBOT_SCREEN_COUNTER"
     printf 'There is a screen on:\n\t123.lookup_owl\t(Detached)\n'
@@ -989,6 +1049,64 @@ case "$FISHBOT_QUERY_FAILURE_TEST_CHILD" in
     fi
     printf 'There is a screen on:\n\t123.lookup_duck\t(Detached)\n'
     exit 0 ;;
+  stop_parallel_stages)
+    case "$1" in
+      -list)
+        if [ -f "$FISHBOT_SCREEN_COUNTER.quit_started" ]; then
+          if [ ! -f "$FISHBOT_SCREEN_COUNTER.quit_duck_done" ] || [ ! -f "$FISHBOT_SCREEN_COUNTER.quit_goose_done" ]; then
+            printf 'final snapshot ran before all quits completed\n' >&2
+            exit 1
+          fi
+          printf 'No Sockets found in /tmp/test.\n'
+          exit 1
+        fi
+        if [ -f "$FISHBOT_SCREEN_COUNTER.signal_started" ]; then
+          if [ ! -f "$FISHBOT_SCREEN_COUNTER.duck_done" ] || [ ! -f "$FISHBOT_SCREEN_COUNTER.goose_done" ] || [ ! -f "$FISHBOT_SCREEN_COUNTER.crane_done" ]; then
+            printf 'snapshot ran before all signals completed\n' >&2
+            exit 1
+          fi
+          printf 'There are screens on:\n\t123.lookup_duck\t(Detached)\n\t456.lookup_goose\t(Detached)\n'
+          exit 0
+        fi
+        printf 'There are screens on:\n\t123.lookup_duck\t(Detached)\n\t456.lookup_goose\t(Detached)\n\t789.lookup_crane\t(Detached)\n'
+        exit 0 ;;
+      -X)
+        case "$4:$3" in
+          stuff:lookup_duck|stuff:lookup_goose|stuff:lookup_crane)
+            : > "$FISHBOT_SCREEN_COUNTER.signal_started"
+            name="${3#lookup_}"
+            : > "$FISHBOT_SCREEN_COUNTER.signal_${name}_started"
+            case "$name" in
+              duck) peer=goose ;;
+              goose) peer=duck ;;
+              *) peer= ;;
+            esac
+            if [ -n "$peer" ] && ! wait_for_file "$FISHBOT_SCREEN_COUNTER.signal_${peer}_started"; then
+              printf 'stop signals did not run concurrently\n' >&2
+              exit 1
+            fi
+            /bin/sleep 0.05
+            : > "$FISHBOT_SCREEN_COUNTER.${name}_done"
+            exit 0 ;;
+          quit:lookup_duck|quit:lookup_goose)
+            : > "$FISHBOT_SCREEN_COUNTER.quit_started"
+            name="${3#lookup_}"
+            : > "$FISHBOT_SCREEN_COUNTER.quit_${name}_started"
+            if [ "$name" = duck ]; then peer=goose; else peer=duck; fi
+            if ! wait_for_file "$FISHBOT_SCREEN_COUNTER.quit_${peer}_started"; then
+              printf 'force quits did not run concurrently\n' >&2
+              exit 1
+            fi
+            /bin/sleep 0.05
+            : > "$FISHBOT_SCREEN_COUNTER.quit_${name}_done"
+            exit 0 ;;
+          quit:*)
+            : > "$FISHBOT_SCREEN_COUNTER.unexpected_quit"
+            exit 1 ;;
+          *) exit 2 ;;
+        esac ;;
+      *) exit 2 ;;
+    esac ;;
   restart_no_token)
     if [ "$1" != "-list" ]; then
       : > "$FISHBOT_SCREEN_COUNTER.unexpected"
@@ -1130,6 +1248,7 @@ esac
         "pauseall",
         "pauseall_empty",
         "pauseall_recheck_error",
+        "pauseall_recheck_stopped",
         "anti_afk_timestamp",
         "failure",
         "empty",
@@ -1137,6 +1256,7 @@ esac
         "race",
         "verify_failure",
         "stop_failure",
+        "stop_parallel_stages",
         "restart_failure",
         "restart_no_token",
         "restartall_already_running",
