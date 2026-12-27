@@ -8,10 +8,12 @@ use crate::runtime::bot_status::BotStatus;
 use crate::runtime::config::ManagerConfig;
 use crate::runtime::{
     bot_dirs::{BotDirEntry, BotTokenStatus, all_bot_dir_entries},
+    concurrency::screen_operation_concurrency,
     screen::split_bot_entries_by_is_running,
     startup_queue::{StartIssue, StartupQueue, VerifiedStarts, start_result_line},
 };
 use crate::text::report::Report;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 /// Starts specified bots; `None` targets all bots for admins.
@@ -120,6 +122,7 @@ fn start_all_notice(bot_count: usize) -> Result<String, String> {
         queue.slowest_start_duration(queued_bot_count.saturating_add(bot_count)),
         bot_count,
         ManagerConfig::get_or_init().constants.status_timeout,
+        screen_operation_concurrency(),
     );
     let timeout_minutes = ceil_minutes(queue.result_timeout());
     Ok(crate::text!(
@@ -135,9 +138,11 @@ fn estimate_start_minutes(
     queue_duration: Duration,
     bot_count: usize,
     status_timeout: Duration,
+    concurrency: NonZeroUsize,
 ) -> u64 {
+    let status_batches = bot_count.div_ceil(concurrency.get());
     let status_query_budget =
-        status_timeout.saturating_mul(u32::try_from(bot_count).unwrap_or(u32::MAX));
+        status_timeout.saturating_mul(u32::try_from(status_batches).unwrap_or(u32::MAX));
     ceil_minutes(queue_duration.saturating_add(status_query_budget))
 }
 
@@ -231,22 +236,41 @@ mod tests {
     }
 
     #[test]
-    fn start_estimate_includes_per_bot_status_queries() {
+    fn start_estimate_accounts_for_parallel_status_queries() {
+        let serial = NonZeroUsize::new(1).unwrap();
+        let parallel = NonZeroUsize::new(2).unwrap();
         assert_eq!(
-            estimate_start_minutes(Duration::from_secs(59), 0, Duration::from_secs(2)),
+            estimate_start_minutes(Duration::from_secs(59), 0, Duration::from_secs(2), parallel),
             1
         );
         assert_eq!(
-            estimate_start_minutes(Duration::from_secs(59), 1, Duration::from_secs(2)),
+            estimate_start_minutes(Duration::from_secs(59), 1, Duration::from_secs(2), parallel),
             2
         );
         assert_eq!(
-            estimate_start_minutes(Duration::from_secs(58), 1, Duration::from_secs(1)),
+            estimate_start_minutes(Duration::from_secs(54), 5, Duration::from_secs(2), parallel),
             1
         );
         assert_eq!(
-            estimate_start_minutes(Duration::from_secs(58), 1, Duration::from_secs(3)),
+            estimate_start_minutes(Duration::from_secs(55), 5, Duration::from_secs(2), parallel),
             2
+        );
+        assert_eq!(
+            estimate_start_minutes(Duration::from_secs(54), 5, Duration::from_secs(2), serial),
+            2
+        );
+        assert_eq!(
+            estimate_start_minutes(
+                Duration::ZERO,
+                2,
+                Duration::from_secs(60),
+                NonZeroUsize::new(3).unwrap()
+            ),
+            1
+        );
+        assert_eq!(
+            estimate_start_minutes(Duration::MAX, usize::MAX, Duration::MAX, serial),
+            ceil_minutes(Duration::MAX)
         );
     }
 }

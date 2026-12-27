@@ -49,11 +49,6 @@ pub(crate) fn execute_paused(
         Some(entries) => {
             let (running, not_running) = split_bot_entries_by_is_running(&entries)?;
             let mut report = Report::new(ManagerConfig::get_or_init().constants.max_reply_chars);
-            report.set_title(if paused {
-                crate::text!("pause_title")
-            } else {
-                crate::text!("unpause_title")
-            });
             for bot in not_running {
                 report.failed.push(if paused {
                     crate::text!("bot_pause_query_unavailable", bot.bot_name, "/pause")
