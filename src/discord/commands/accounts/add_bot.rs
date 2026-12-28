@@ -9,11 +9,9 @@ pub fn add_bot(raw_bot_name: &str, caller_id: u64) -> Result<String, String> {
             Ok(crate::text!("bot_add_succeeded", bot_dir_entry.bot_name))
         }
         Err(message) => {
-            log::warn!(
-                "{}",
-                crate::text!("bot_add_failed_log_message", raw_bot_name, message)
-            );
-            Err(crate::text!("bot_add_failed", raw_bot_name, message))
+            let reply = crate::text!("bot_add_failed", raw_bot_name, message);
+            log::warn!("{reply}");
+            Err(reply)
         }
     }
 }

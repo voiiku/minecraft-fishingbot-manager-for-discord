@@ -87,7 +87,7 @@ fn execute(entries: Option<Vec<BotDirEntry>>) -> Result<String, String> {
             } else {
                 report
                     .failed
-                    .push(crate::text!("restart_not_running", bot.bot_name));
+                    .push(crate::text!("bot_no_screen_session", bot.bot_name));
             }
         }
     }

@@ -37,44 +37,38 @@ impl GatewayState {
 impl Watchdog {
     /// Starts a new connection attempt and clears the previous attempt's state.
     pub fn begin_connection_attempt(&self, now: Instant) {
-        *lock_or_panic(self.started.lock(), "watchdog_started_lock_reset") = now;
-        *lock_or_panic(
-            self.last_handshake.lock(),
-            "watchdog_last_handshake_lock_clear",
-        ) = None;
-        *lock_or_panic(
-            self.unhealthy_since.lock(),
-            "watchdog_unhealthy_since_lock_clear",
-        ) = None;
+        *lock_or_panic(self.started.lock(), || {
+            crate::text!("watchdog_started_lock_reset")
+        }) = now;
+        *lock_or_panic(self.last_handshake.lock(), || {
+            crate::text!("watchdog_last_handshake_lock_clear")
+        }) = None;
+        *lock_or_panic(self.unhealthy_since.lock(), || {
+            crate::text!("watchdog_unhealthy_since_lock_clear")
+        }) = None;
     }
 
     /// Records a successful handshake and clears probe failures; reports whether it is the first.
     pub fn record_handshake_success(&self, now: Instant) -> bool {
-        *lock_or_panic(
-            self.last_handshake.lock(),
-            "watchdog_last_handshake_lock_record",
-        ) = Some(now);
-        *lock_or_panic(
-            self.unhealthy_since.lock(),
-            "watchdog_unhealthy_since_lock_clear",
-        ) = None;
+        *lock_or_panic(self.last_handshake.lock(), || {
+            crate::text!("watchdog_last_handshake_lock_record")
+        }) = Some(now);
+        self.clear_probe_failures();
         !self.ever_handshaken.swap(true, Ordering::Relaxed)
     }
 
     /// Clears the probe-failure start time, restoring the `Alive` condition.
     pub fn clear_probe_failures(&self) {
-        *lock_or_panic(
-            self.unhealthy_since.lock(),
-            "watchdog_unhealthy_since_lock_clear",
-        ) = None;
+        *lock_or_panic(self.unhealthy_since.lock(), || {
+            crate::text!("watchdog_unhealthy_since_lock_clear")
+        }) = None;
     }
 
     /// Records the first probe failure; subsequent calls do not update it.
     pub fn record_probe_failure_start(&self, now: Instant) -> bool {
-        let mut unhealthy_since = lock_or_panic(
-            self.unhealthy_since.lock(),
-            "watchdog_unhealthy_since_lock_record",
-        );
+        let mut unhealthy_since = lock_or_panic(self.unhealthy_since.lock(), || {
+            crate::text!("watchdog_unhealthy_since_lock_record")
+        });
         if unhealthy_since.is_none() {
             *unhealthy_since = Some(now);
             true
@@ -85,24 +79,23 @@ impl Watchdog {
 
     /// Determines network state from the current time and watchdog fields.
     fn state(&self, now: Instant) -> GatewayState {
-        let handshaken = lock_or_panic(
-            self.last_handshake.lock(),
-            "watchdog_last_handshake_lock_read",
-        )
+        let handshaken = lock_or_panic(self.last_handshake.lock(), || {
+            crate::text!("watchdog_last_handshake_lock_read")
+        })
         .is_some();
         if !handshaken {
-            let timeout = *lock_or_panic(self.started.lock(), "watchdog_started_lock_read")
-                + self.first_handshake_timeout;
+            let timeout = *lock_or_panic(self.started.lock(), || {
+                crate::text!("watchdog_started_lock_read")
+            }) + self.first_handshake_timeout;
             return if now >= timeout {
                 GatewayState::NeverReady
             } else {
                 GatewayState::Waiting
             };
         }
-        let unhealthy_since = *lock_or_panic(
-            self.unhealthy_since.lock(),
-            "watchdog_unhealthy_since_lock_read",
-        );
+        let unhealthy_since = *lock_or_panic(self.unhealthy_since.lock(), || {
+            crate::text!("watchdog_unhealthy_since_lock_read")
+        });
         match unhealthy_since {
             Some(unhealthy_since) if now.duration_since(unhealthy_since) >= self.window => {
                 GatewayState::Unreachable
@@ -165,6 +158,19 @@ mod tests {
             Watchdog::new(started, WINDOW, PROBE_INTERVAL, FIRST_HANDSHAKE_TIMEOUT),
             started,
         )
+    }
+
+    #[test]
+    #[should_panic(expected = "Watchdog.started mutex poisoned: reset failed")]
+    fn poisoned_watchdog_lock_reports_diagnostic_instead_of_key() {
+        crate::runtime::config::load_test_config();
+        let (watchdog, started) = watchdog_at_start();
+        let result = std::panic::catch_unwind(|| {
+            let _guard = watchdog.started.lock().unwrap();
+            panic!("poison startup lock");
+        });
+        assert!(result.is_err());
+        watchdog.begin_connection_attempt(started);
     }
 
     /// A missing first handshake changes from Waiting to NeverReady at the deadline.

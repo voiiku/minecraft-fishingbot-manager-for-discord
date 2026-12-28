@@ -12,14 +12,12 @@ static WATCHDOG: OnceLock<Watchdog> = OnceLock::new();
 
 mod probe;
 
-/// Acquires the watchdog mutex, logging diagnostics and terminating if it is poisoned.
-///
-/// Centralizes all watchdog lock access to avoid duplicating diagnostics at call sites.
+/// Unwraps a watchdog lock with a localized diagnostic if it is poisoned.
 fn lock_or_panic<'a, T>(
     lock_result: LockResult<MutexGuard<'a, T>>,
-    message: &'static str,
+    message: impl FnOnce() -> &'static str,
 ) -> MutexGuard<'a, T> {
-    lock_result.unwrap_or_else(|_| panic!("{message}"))
+    lock_result.unwrap_or_else(|_| panic!("{}", message()))
 }
 
 /// Tracks connection health and requests reconnects from the connection loop.
@@ -101,18 +99,16 @@ impl Watchdog {
     }
 
     pub fn request_reconnect(&self, reason: String) {
-        *lock_or_panic(
-            self.reconnect_reason.lock(),
-            crate::text!("watchdog_reconnect_reason_lock_record"),
-        ) = Some(reason);
+        *lock_or_panic(self.reconnect_reason.lock(), || {
+            crate::text!("watchdog_reconnect_reason_lock_record")
+        }) = Some(reason);
         self.reconnect_signal.notify_one();
     }
 
     pub fn take_pending_reconnect_reason(&self) -> Option<String> {
-        lock_or_panic(
-            self.reconnect_reason.lock(),
-            crate::text!("watchdog_reconnect_reason_lock_read"),
-        )
+        lock_or_panic(self.reconnect_reason.lock(), || {
+            crate::text!("watchdog_reconnect_reason_lock_read")
+        })
         .take()
     }
 }

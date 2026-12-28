@@ -69,19 +69,9 @@ pub async fn check_server() -> Result<String, String> {
         "checkserver_cpu_usage",
         format!("{:.1}", cpu_usage)
     ));
-    report.basics.push(if total_mem_mb >= 1024 {
-        crate::text!(
-            "checkserver_memory_used_total_gb",
-            format!("{:.1}", used_mem_mb as f64 / 1024.0),
-            format!("{:.1}", total_mem_mb as f64 / 1024.0)
-        )
-    } else {
-        crate::text!(
-            "checkserver_memory_used_total_mb",
-            used_mem_mb,
-            total_mem_mb
-        )
-    });
+    report
+        .basics
+        .push(memory_used_total(used_mem_mb, total_mem_mb));
     report.basics.push(crate::text!(
         "checkserver_memory_usage",
         format!("{:.1}", mem_usage_pct)
@@ -104,4 +94,35 @@ pub async fn check_server() -> Result<String, String> {
         .push(crate::text!("checkserver_system_time", system_time));
 
     Ok(report.render())
+}
+
+fn memory_used_total(used_mb: u64, total_mb: u64) -> String {
+    let (used, total, unit) = if total_mb >= 1024 {
+        (
+            format!("{:.1}", used_mb as f64 / 1024.0),
+            format!("{:.1}", total_mb as f64 / 1024.0),
+            "GB",
+        )
+    } else {
+        (used_mb.to_string(), total_mb.to_string(), "MB")
+    };
+    crate::text!("checkserver_memory_used_total", used, total, unit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_totals_keep_units_and_precision_at_the_threshold() {
+        config::load_test_config();
+        assert_eq!(
+            memory_used_total(512, 1023),
+            "Memory used/total: 512 MB / 1023 MB"
+        );
+        assert_eq!(
+            memory_used_total(512, 1024),
+            "Memory used/total: 0.5 GB / 1.0 GB"
+        );
+    }
 }
